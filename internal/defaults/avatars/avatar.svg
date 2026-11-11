@@ -18,7 +18,7 @@
       <stop offset="0.65" stop-color="#172334"/>
       <stop offset="1" stop-color="#0f172a"/>
     </linearGradient>
-    <linearGradient id="linear-gradient-5" x1="400" y1="546.5" x2="400" y2="418" gradientUnits="userSpaceOnUse">
+    <linearGradient id="linear-gradient-5" x1="400" y1="546.5" x2="400" y2="360" gradientUnits="userSpaceOnUse">
       <stop offset="0" stop-color="#e8ae8a"/>
       <stop offset="0.55" stop-color="#f4c4a4"/>
       <stop offset="1" stop-color="#eab28f"/>
@@ -95,17 +95,17 @@
   </defs>
   <title>SVGTuber_Studio_Avatar</title>
   <g id="Layer_1" data-name="Layer 1" inkscape:label="Layer 1">
-    <g id="Hair_Back_Outer_Group" data-name="Hair_Back_Outer_Group [Follow {yaw: 11; pitch: 8; roll: 6; pivot: top}] [Sway {pivot: top; range: 3.2; stiffness: 0.22; damping: 0.88}]" inkscape:label="Hair_Back_Outer_Group [Follow {yaw: 11; pitch: 8; roll: 6; pivot: top}] [Sway {pivot: top; range: 3.2; stiffness: 0.22; damping: 0.88}]">
-      <path id="Hair_Back_Mass" d="M280 178 C234 226 214 345 232 458 C244 504 274 532 312 542 L488 542 C526 532 556 504 568 458 C586 345 566 226 520 178 Z" fill="url(#linear-gradient-1)" stroke="#1a0d09" stroke-width="3.2" stroke-linejoin="round"/>
-      <path id="Hair_Back_Tufts" d="M225 368 C208 408 210 452 228 484 C242 474 250 452 252 428 Z M575 368 C592 408 590 452 572 484 C558 474 550 452 548 428 Z" fill="#2d1811" stroke="#1a0d09" stroke-width="2.6" stroke-linejoin="round"/>
+    <g id="Hair_Back_Outer_Group" data-name="Hair_Back_Outer_Group [Follow {yaw: 14; pitch: 10; roll: 8; pivot: center}] [Sway {pivot: top; range: 2.2; stiffness: 0.24; damping: 0.90}]" inkscape:label="Hair_Back_Outer_Group [Follow {yaw: 14; pitch: 10; roll: 8; pivot: center}] [Sway {pivot: top; range: 2.2; stiffness: 0.24; damping: 0.90}]">
+      <path id="Hair_Back_Mass" d="M308 164 C340 130 460 130 492 164 C544 216 572 342 558 458 C546 504 520 532 486 542 L314 542 C280 532 254 504 242 458 C228 342 256 216 308 164 Z" fill="url(#linear-gradient-1)" stroke="#1a0d09" stroke-width="3.2" stroke-linejoin="round"/>
+      <path id="Hair_Back_Tufts" d="M233 368 C216 408 218 452 236 484 C248 474 256 452 258 428 Z M567 368 C584 408 582 452 564 484 C552 474 544 452 542 428 Z" fill="#2d1811" stroke="#1a0d09" stroke-width="2.6" stroke-linejoin="round"/>
     </g>
     <g id="Body_Group" data-name="Body_Group [Idle {breathe: 0.018; period: 3.8s; pivot: bottom}] [Bounce {height: 3.5; speed: 15; squash: 0.018; pivot: bottom}]" inkscape:label="Body_Group [Idle {breathe: 0.018; period: 3.8s; pivot: bottom}] [Bounce {height: 3.5; speed: 15; squash: 0.018; pivot: bottom}]">
       <path id="Hood_Back_Shell" d="M262 496 C254 456 304 434 400 434 C496 434 546 456 538 496 C534 526 490 548 400 548 C310 548 266 526 262 496 Z" fill="url(#linear-gradient-2)" stroke="#0b1120" stroke-width="3.2" stroke-linejoin="round"/>
       <path id="Hood_Back_Lining" d="M282 498 C280 468 322 450 400 450 C478 450 520 468 518 498 C512 524 472 542 400 542 C328 542 288 524 282 498 Z" fill="url(#linear-gradient-3)" stroke="#451a03" stroke-width="2.2" stroke-linejoin="round"/>
       <path id="Body" d="M332 512 L468 512 C512 522 564 542 592 578 C616 610 626 676 622 794 L178 794 C174 676 184 610 208 578 C236 542 288 522 332 512 Z" fill="url(#linear-gradient-4)" stroke="#090f1c" stroke-width="3.5" stroke-linejoin="round"/>
-      <g id="Neck_Group" data-name="Neck_Group [Follow {yaw: 4; pitch: 3; roll: 2; pivot: bottom}]" inkscape:label="Neck_Group [Follow {yaw: 4; pitch: 3; roll: 2; pivot: bottom}]">
-        <path id="Neck" d="M356 418 L444 418 L450 536 C420 550 380 550 350 536 Z" fill="url(#linear-gradient-5)" stroke="#5c3422" stroke-width="2.8" stroke-linejoin="round"/>
-        <path id="Neck_Shadow" d="M356 418 L444 418 L446 484 C418 502 382 502 354 484 Z" fill="#c98260" opacity="0.75"/>
+      <g id="Neck_Group" data-name="Neck_Group [Follow {yaw: 6; pitch: 4; roll: 3; pivot: bottom}]" inkscape:label="Neck_Group [Follow {yaw: 6; pitch: 4; roll: 3; pivot: bottom}]">
+        <path id="Neck" d="M350 536 C354 484 358 438 368 374 C380 356 420 356 432 374 C442 438 446 484 450 536 C420 550 380 550 350 536 Z" fill="url(#linear-gradient-5)" stroke="#5c3422" stroke-width="2.8" stroke-linejoin="round"/>
+        <path id="Neck_Shadow" d="M355 486 C358 444 362 408 368 374 C380 356 420 356 432 374 C438 408 442 444 445 486 C418 504 382 504 355 486 Z" fill="#c98260" opacity="0.75"/>
       </g>
       <path id="Undershirt_Tee" d="M334 514 C368 536 432 536 466 514 L444 600 C414 608 386 608 356 600 Z" fill="#f7f2e8" stroke="#cbd5e1" stroke-width="2" stroke-linejoin="round"/>
       <path id="Undershirt_Rib" d="M340 516 C372 536 428 536 460 516 L454 532 C424 548 376 548 346 532 Z" fill="#e5dec9" stroke="#b8af9e" stroke-width="1.6" stroke-linejoin="round"/>
@@ -150,8 +150,8 @@
       </g>
     </g>
     <g id="Head_Group" data-name="Head_Group [Follow {yaw: 16; pitch: 12; roll: 8; pivot: center}]" inkscape:label="Head_Group [Follow {yaw: 16; pitch: 12; roll: 8; pivot: center}]">
-      <g id="Back_Hair_Inner_Group" data-name="Back_Hair_Inner_Group [Dist {factor: -0.08}] [Physics {stiffness: 0.14; damping: 0.85; mass: 0.45; pivot: top}]" inkscape:label="Back_Hair_Inner_Group [Dist {factor: -0.08}] [Physics {stiffness: 0.14; damping: 0.85; mass: 0.45; pivot: top}]">
-        <path id="Back_Hair_Inner" d="M268 228 C260 158 316 118 400 118 C484 118 540 158 532 228 C538 298 520 374 484 408 L316 408 C280 374 262 298 268 228 Z" fill="url(#linear-gradient-12)" stroke="#1a0d09" stroke-width="3" stroke-linejoin="round"/>
+      <g id="Back_Hair_Inner_Group" data-name="Back_Hair_Inner_Group [Dist {factor: -0.05}] [Physics {stiffness: 0.18; damping: 0.88; mass: 0.35; pivot: top}]" inkscape:label="Back_Hair_Inner_Group [Dist {factor: -0.05}] [Physics {stiffness: 0.18; damping: 0.88; mass: 0.35; pivot: top}]">
+        <path id="Back_Hair_Inner" d="M282 228 C276 160 324 122 400 122 C476 122 524 160 518 228 C524 298 508 374 476 408 L324 408 C292 374 276 298 282 228 Z" fill="url(#linear-gradient-12)" stroke="#1a0d09" stroke-width="3" stroke-linejoin="round"/>
       </g>
       <g id="Ear_Left_Group" data-name="Ear_Left_Group [Follow {yaw: -2; pitch: -1; pivot: right}]" inkscape:label="Ear_Left_Group [Follow {yaw: -2; pitch: -1; pivot: right}]">
         <path id="Ear_Left" d="M284 298 C254 286 238 304 242 332 C246 358 264 374 286 366 Z" fill="url(#linear-gradient-13)" stroke="#5c3422" stroke-width="2.8" stroke-linejoin="round"/>

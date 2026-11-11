@@ -538,3 +538,25 @@ func TestControlRigEndpoint(t *testing.T) {
 		t.Errorf("ControlRig hit (%s, name=%s, active=%s), want (/api/expressions/set, blush, true)", hitPath, hitName, hitActive)
 	}
 }
+
+func TestGenerateStudioWidgetSphericalWrap(t *testing.T) {
+	tmp := t.TempDir()
+	for _, key := range []string{"@default~avatar.svg", "@default~robot_avatar.svg"} {
+		outFile := filepath.Join(tmp, strings.TrimPrefix(key, "@default~")+".html")
+		gotPath, err := GenerateStudioWidget(key, "Preview", outFile)
+		if err != nil {
+			t.Fatalf("GenerateStudioWidget(%s) failed: %v", key, err)
+		}
+		raw, err := os.ReadFile(gotPath)
+		if err != nil {
+			t.Fatalf("read generated widget %s: %v", gotPath, err)
+		}
+		html := string(raw)
+		if strings.Contains(html, "%!") {
+			t.Errorf("generated widget %s contains fmt.Sprintf error artifact: %s", key, html)
+		}
+		if !strings.Contains(html, "classifyWidgetBindings25D") || !strings.Contains(html, "slider-sphere") {
+			t.Errorf("generated widget %s missing 3D spherical head wrap runtime", key)
+		}
+	}
+}

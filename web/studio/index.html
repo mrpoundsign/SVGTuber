@@ -1132,6 +1132,9 @@
       <select id="avatar-select" class="form-select" title="Switch active avatar">
         <option value="">Scanning avatars...</option>
       </select>
+      <button id="btn-copy-avatar" type="button" class="btn btn-secondary" style="font-size: 11px; padding: 4px 9px; white-space: nowrap;" title="Save a copy of this avatar into your avatars folder with a custom name to edit in Inkscape">
+        📋 Copy to Edit
+      </button>
       <button id="btn-refresh-avatars" type="button" class="btn btn-secondary" style="font-size: 11px; padding: 4px 8px;" title="Rescan avatar directory for new SVGs">
         ↻
       </button>
@@ -1610,15 +1613,15 @@
               <span id="val-depth-zoom" class="slider-val">0.25x</span>
             </div>
             <div class="slider-item" style="display: flex; align-items: center; justify-content: space-between; margin-top: 2px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,0.05);">
-              <label for="checkbox-perspective-skew" style="margin-bottom: 0;">2.5D Head Skew &amp; Scale</label>
+              <label for="checkbox-perspective-skew" style="margin-bottom: 0;">3D Spherical Head Wrap</label>
               <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; margin-bottom: 0;">
-                <input type="checkbox" id="checkbox-perspective-skew" style="width: 16px; height: 16px; accent-color: var(--accent);">
-                <span style="font-size: 11px; color: var(--text-muted);">Simulate 3D Turn</span>
+                <input type="checkbox" id="checkbox-perspective-skew" checked style="width: 16px; height: 16px; accent-color: var(--accent);">
+                <span style="font-size: 11px; color: var(--text-muted);">Organic Sphere (Auto-Flat Robots)</span>
               </label>
               <span></span>
             </div>
             <div class="slider-item">
-              <label for="slider-perspective-amount">2.5D Skew / Scale Amount</label>
+              <label for="slider-perspective-amount">Sphere Curvature Amount</label>
               <input type="range" id="slider-perspective-amount" min="0.0" max="2.0" step="0.1" value="1.0">
               <span id="val-perspective-amount" class="slider-val">1.0x</span>
             </div>
@@ -2312,6 +2315,58 @@
       <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 6px;">
         <button id="btn-cal-rerun" type="button" class="btn btn-secondary" style="font-size: 12px; padding: 8px 14px;">↻ Re-Run Wizard</button>
         <button id="btn-cal-done" type="button" class="btn" style="font-size: 13px; padding: 8px 22px; background: #22c55e; color: #052e16; font-weight: 700;">✓ Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================== -->
+  <!-- Copy Avatar to Editable File Modal    -->
+  <!-- ===================================== -->
+  <div id="copy-avatar-modal" class="modal-backdrop" style="display: none;">
+    <div class="modal-dialog" style="max-width: 480px; width: 92%; height: auto; max-height: 90vh;">
+      <div class="modal-header">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <span style="font-size: 20px;">📋</span>
+          <div>
+            <h2 style="font-size: 15px; font-weight: 700; color: var(--text-main); margin: 0;">Copy Avatar to Editable File</h2>
+            <div style="font-size: 11px; color: var(--text-muted);">Save a custom SVG in your workspace folder for live Inkscape editing</div>
+          </div>
+        </div>
+        <button id="btn-close-copy-avatar" type="button" class="modal-close-btn" title="Close (Esc)">✕</button>
+      </div>
+      <div style="padding: 16px 20px; display: flex; flex-direction: column; gap: 12px;">
+        <div style="background: #181822; border: 1px solid var(--border-color); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; font-size: 11px;">
+            <span style="color: var(--text-muted); text-transform: uppercase; font-weight: 600;">Source Avatar</span>
+            <code id="copy-avatar-source-label" style="color: var(--accent-hover); font-size: 12px;">avatar.svg (default)</code>
+          </div>
+          <div style="display: flex; justify-content: space-between; align-items: center; font-size: 11px; gap: 8px;">
+            <span style="color: var(--text-muted); text-transform: uppercase; font-weight: 600; white-space: nowrap;">Target Folder</span>
+            <code id="copy-avatar-dir-label" style="color: var(--text-muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">~/Documents/SVGTuber</code>
+          </div>
+        </div>
+
+        <div>
+          <label for="copy-avatar-name-input" style="display: block; font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--text-muted); margin-bottom: 6px;">New Avatar Filename</label>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <input id="copy-avatar-name-input" type="text" placeholder="my_avatar.svg" autocomplete="off" spellcheck="false" style="flex: 1; background: #111118; color: var(--text-main); border: 1px solid var(--border-color); border-radius: 6px; padding: 8px 12px; font-size: 13px; font-family: monospace; outline: none;">
+          </div>
+          <div style="font-size: 11px; color: var(--text-muted); margin-top: 5px;">
+            <code>.svg</code> is added automatically if omitted. Equipped accessories will carry over.
+          </div>
+        </div>
+
+        <label id="copy-avatar-overwrite-row" style="display: none; align-items: center; gap: 8px; font-size: 12px; color: #fbbf24; cursor: pointer; background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 6px; padding: 8px 10px;">
+          <input type="checkbox" id="copy-avatar-overwrite-check" style="width: 15px; height: 15px; accent-color: var(--warning);">
+          <span>Overwrite existing file in avatars folder</span>
+        </label>
+
+        <div id="copy-avatar-error" style="display: none; background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 6px; padding: 8px 10px; font-size: 11px; color: #f87171;"></div>
+
+        <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px;">
+          <button id="btn-cancel-copy-avatar" type="button" class="btn btn-secondary" style="font-size: 12px; padding: 7px 14px;">Cancel</button>
+          <button id="btn-confirm-copy-avatar" type="button" class="btn btn-primary" style="font-size: 12px; padding: 7px 16px; font-weight: 700;">💾 Save &amp; Switch</button>
+        </div>
       </div>
     </div>
   </div>

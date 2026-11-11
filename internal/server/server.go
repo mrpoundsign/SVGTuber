@@ -212,6 +212,7 @@ func (s *Server) Start() error {
 	mux.HandleFunc("/api/avatar/reload", s.handleAPIAvatarReload)
 	mux.HandleFunc("/api/avatars", s.handleAPIAvatars)
 	mux.HandleFunc("/api/avatars/select", s.handleAPIAvatarSelect)
+	mux.HandleFunc("/api/avatars/copy", s.handleAPIAvatarCopy)
 
 	// Accessories REST endpoints & static file server
 	mux.HandleFunc("/accessories/", s.handleAccessoryFile)
@@ -989,6 +990,174 @@ func (s *Server) handleAPIAvatarSelect(w http.ResponseWriter, r *http.Request) {
 
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"status":        "ok",
+		"avatarDir":     dir,
+		"currentAvatar": current,
+	})
+}
+
+// ErrAvatarAlreadyExists is returned when copying an avatar to a filename that already exists on disk without overwrite enabled.
+var ErrAvatarAlreadyExists = errors.New("avatar file already exists")
+
+// CopyAvatar duplicates an embedded (@default~) or on-disk avatar into avatarDir under newName
+// and optionally switches the active avatar to the newly created file.
+func (s *Server) CopyAvatar(sourceAvatar, newName string, overwrite, switchTo bool) (string, string, error) {
+	sourceAvatar = strings.TrimSpace(sourceAvatar)
+	newName = strings.TrimSpace(newName)
+
+	s.rigMu.RLock()
+	dir := s.avatarDir
+	current := s.currentAvatar
+	s.rigMu.RUnlock()
+
+	if sourceAvatar == "" {
+		sourceAvatar = current
+	}
+	if sourceAvatar == "" {
+		return "", "", errors.New("source avatar cannot be empty")
+	}
+	if dir == "" {
+		return "", "", errors.New("avatar directory is not configured")
+	}
+	if newName == "" {
+		return "", "", errors.New("new avatar name cannot be empty")
+	}
+	if strings.ContainsAny(newName, `/\`) || strings.Contains(newName, "..") {
+		return "", "", fmt.Errorf("avatar name cannot contain path separators or '..': %s", newName)
+	}
+
+	stem := newName
+	if strings.HasSuffix(strings.ToLower(stem), ".svg") {
+		stem = strings.TrimSpace(stem[:len(stem)-4])
+	}
+	if stem == "" || strings.HasPrefix(stem, ".") {
+		return "", "", fmt.Errorf("invalid avatar filename: %s", newName)
+	}
+	if strings.HasPrefix(strings.ToLower(stem), strings.ToLower(defaults.BuiltinPrefix)) {
+		return "", "", fmt.Errorf("avatar name cannot start with %s", defaults.BuiltinPrefix)
+	}
+	if strings.EqualFold(stem, "accessories") {
+		return "", "", errors.New("avatar name cannot be 'accessories'")
+	}
+	if strings.ContainsAny(stem, `<>:"/\|?*`) {
+		return "", "", fmt.Errorf("avatar name contains invalid filename characters: %s", newName)
+	}
+
+	cleanDestName := stem + ".svg"
+
+	var data []byte
+	var err error
+	if builtinName, ok := defaults.ParseBuiltinKey(sourceAvatar); ok {
+		data, err = defaults.ReadAvatar(builtinName)
+		if err != nil {
+			return "", "", fmt.Errorf("built-in avatar not found: %w", err)
+		}
+	} else {
+		cleanSrc := filepath.Clean(filepath.FromSlash(sourceAvatar))
+		if strings.HasPrefix(cleanSrc, "..") || filepath.IsAbs(cleanSrc) {
+			return "", "", fmt.Errorf("invalid source avatar path: %s", sourceAvatar)
+		}
+		cleanSrcSlash := filepath.ToSlash(cleanSrc)
+		if strings.HasPrefix(strings.ToLower(cleanSrcSlash), "accessories/") || strings.EqualFold(cleanSrcSlash, "accessories") {
+			return "", "", fmt.Errorf("accessories cannot be copied as avatar: %s", sourceAvatar)
+		}
+		srcPath := filepath.Join(dir, cleanSrc)
+		data, err = os.ReadFile(srcPath)
+		if err != nil {
+			if !strings.Contains(cleanSrcSlash, "/") {
+				if embData, embErr := defaults.ReadAvatar(cleanSrcSlash); embErr == nil {
+					data = embData
+					err = nil
+				}
+			}
+		}
+		if err != nil {
+			return "", "", fmt.Errorf("reading source avatar: %w", err)
+		}
+	}
+
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", "", fmt.Errorf("creating avatar directory: %w", err)
+	}
+
+	destPath := filepath.Join(dir, cleanDestName)
+	if !overwrite {
+		if _, statErr := os.Stat(destPath); statErr == nil {
+			return cleanDestName, destPath, fmt.Errorf("%w: %s", ErrAvatarAlreadyExists, cleanDestName)
+		}
+	}
+
+	if err := os.WriteFile(destPath, data, 0o644); err != nil {
+		return "", "", fmt.Errorf("writing avatar file: %w", err)
+	}
+
+	if s.configMgr != nil {
+		for _, acc := range s.configMgr.GetAccessoriesForAvatar(sourceAvatar) {
+			_ = s.configMgr.SetAccessoryForAvatar(cleanDestName, acc)
+		}
+	}
+
+	if switchTo {
+		if err := s.SwitchAvatar(cleanDestName); err != nil {
+			return cleanDestName, destPath, err
+		}
+	}
+
+	return cleanDestName, destPath, nil
+}
+
+func (s *Server) handleAPIAvatarCopy(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != http.MethodPost {
+		http.Error(w, `{"error":"POST required"}`, http.StatusMethodNotAllowed)
+		return
+	}
+
+	var payload struct {
+		Source    string `json:"source"`
+		Name      string `json:"name"`
+		Overwrite bool   `json:"overwrite"`
+		SwitchTo  *bool  `json:"switchTo"`
+	}
+	if r.Body != nil {
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil && !errors.Is(err, io.EOF) {
+			http.Error(w, fmt.Sprintf(`{"error":"invalid JSON payload: %v"}`, err), http.StatusBadRequest)
+			return
+		}
+	}
+	if payload.Source == "" {
+		payload.Source = r.URL.Query().Get("source")
+	}
+	if payload.Name == "" {
+		payload.Name = r.URL.Query().Get("name")
+	}
+	switchTo := true
+	if payload.SwitchTo != nil {
+		switchTo = *payload.SwitchTo
+	}
+
+	destName, destPath, err := s.CopyAvatar(payload.Source, payload.Name, payload.Overwrite, switchTo)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, ErrAvatarAlreadyExists) {
+			status = http.StatusConflict
+		}
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"error":  err.Error(),
+			"avatar": destName,
+		})
+		return
+	}
+
+	s.rigMu.RLock()
+	current := s.currentAvatar
+	dir := s.avatarDir
+	s.rigMu.RUnlock()
+
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":        "ok",
+		"avatar":        destName,
+		"avatarPath":    destPath,
 		"avatarDir":     dir,
 		"currentAvatar": current,
 	})

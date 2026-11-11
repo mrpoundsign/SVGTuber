@@ -59,7 +59,7 @@ export interface SettingsPayload {
 
 export function createDefaultSettings(): SettingsPayload {
   return {
-    version: 1,
+    version: 3,
     port: 7420,
     streamerMode: false,
     tracking: {
@@ -87,7 +87,7 @@ export function createDefaultSettings(): SettingsPayload {
       physicsEnabled: true,
       physicsAmount: 1.0,
       depthZoomAmount: 0.25,
-      perspectiveSkewEnabled: false,
+      perspectiveSkewEnabled: true,
       perspectiveSkewAmount: 1.0,
       eyeGazeGain: 1.0,
       browGain: 1.5,

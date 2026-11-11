@@ -607,6 +607,81 @@ func TestServer_MultiTabTrackerSession(t *testing.T) {
 	}
 }
 
+func TestServer_APIAvatarCopy(t *testing.T) {
+	tempDir := t.TempDir()
+	cfgMgr, err := config.NewManager(filepath.Join(tempDir, "settings.json"))
+	if err != nil {
+		t.Fatalf("Failed to create config manager: %v", err)
+	}
+
+	// Start with an embedded default avatar
+	initialAvatar := filepath.Join(tempDir, "@default~avatar.svg")
+	srv := New(0, initialAvatar, NewHub(), tracking.NewEngine(), cfgMgr)
+
+	// Configure an accessory on the embedded avatar to ensure it copies over
+	_ = cfgMgr.SetAccessoryForAvatar("@default~avatar.svg", config.AccessoryConfig{
+		ID:      "@default~tophat.svg",
+		Enabled: true,
+		ScaleX:  1.2,
+		ScaleY:  1.2,
+	})
+
+	// 1. Copy embedded avatar to a custom name without .svg suffix
+	recCopy := httptest.NewRecorder()
+	reqCopy := httptest.NewRequest(http.MethodPost, "/api/avatars/copy", strings.NewReader(`{"source":"@default~avatar.svg","name":"my_custom_hero"}`))
+	srv.handleAPIAvatarCopy(recCopy, reqCopy)
+
+	if recCopy.Code != http.StatusOK {
+		t.Fatalf("Expected 200 on /api/avatars/copy, got %d (body: %s)", recCopy.Code, recCopy.Body.String())
+	}
+
+	var copyResp struct {
+		Status        string `json:"status"`
+		Avatar        string `json:"avatar"`
+		AvatarPath    string `json:"avatarPath"`
+		CurrentAvatar string `json:"currentAvatar"`
+	}
+	if err := json.Unmarshal(recCopy.Body.Bytes(), &copyResp); err != nil {
+		t.Fatalf("Failed to decode copy response: %v", err)
+	}
+	if copyResp.Avatar != "my_custom_hero.svg" || copyResp.CurrentAvatar != "my_custom_hero.svg" {
+		t.Errorf("Expected copied & active avatar 'my_custom_hero.svg', got avatar=%q current=%q", copyResp.Avatar, copyResp.CurrentAvatar)
+	}
+
+	writtenBytes, err := os.ReadFile(filepath.Join(tempDir, "my_custom_hero.svg"))
+	if err != nil {
+		t.Fatalf("Expected my_custom_hero.svg to exist on disk: %v", err)
+	}
+	if !strings.Contains(string(writtenBytes), "Head_Group") {
+		t.Errorf("Expected copied file to contain SVG content from embedded avatar.svg")
+	}
+
+	// Equipped accessories should have carried over to my_custom_hero.svg
+	copiedAccs := cfgMgr.GetAccessoriesForAvatar("my_custom_hero.svg")
+	if len(copiedAccs) != 1 || copiedAccs[0].ID != "@default~tophat.svg" || !copiedAccs[0].Enabled {
+		t.Errorf("Expected equipped accessory to carry over to my_custom_hero.svg, got %+v", copiedAccs)
+	}
+
+	// 2. Copying to the same filename without overwrite should return 409 Conflict
+	recConflict := httptest.NewRecorder()
+	reqConflict := httptest.NewRequest(http.MethodPost, "/api/avatars/copy", strings.NewReader(`{"source":"@default~avatar.svg","name":"my_custom_hero.svg"}`))
+	srv.handleAPIAvatarCopy(recConflict, reqConflict)
+	if recConflict.Code != http.StatusConflict {
+		t.Errorf("Expected 409 Conflict when target file already exists, got %d", recConflict.Code)
+	}
+
+	// 3. Reject path traversal or invalid names
+	for _, badName := range []string{"../escape.svg", "sub/nested.svg", "@default~bad.svg", "accessories", ".hidden"} {
+		recBad := httptest.NewRecorder()
+		reqBad := httptest.NewRequest(http.MethodPost, "/api/avatars/copy", strings.NewReader(`{"name":"`+badName+`"}`))
+		srv.handleAPIAvatarCopy(recBad, reqBad)
+		if recBad.Code != http.StatusBadRequest {
+			t.Errorf("Expected 400 Bad Request for invalid name %q, got %d", badName, recBad.Code)
+		}
+	}
+}
+
+
 
 
 

@@ -10,10 +10,11 @@ import {
 describe("Settings Management", () => {
   test("createDefaultSettings provides expected tracking and audio defaults", () => {
     const defaults = createDefaultSettings();
-    assert.equal(defaults.version, 1);
+    assert.equal(defaults.version, 3);
     assert.equal(defaults.tracking.mouthGain, 1.4);
     assert.equal(defaults.tracking.stabilizeBlink, true);
     assert.equal(defaults.tracking.blinkMaxHeadYaw, 25);
+    assert.equal(defaults.tracking.perspectiveSkewEnabled, true);
     assert.equal(defaults.tracking.autoBlink, true);
     assert.equal(defaults.tracking.autoBlinkMode, "always");
     assert.equal(defaults.audio.mode, "hybrid");

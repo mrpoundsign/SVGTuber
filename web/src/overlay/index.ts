@@ -89,6 +89,8 @@ import {
 
   let sphericalEyeL: BoundSphericalEye | null = null;
   let sphericalEyeR: BoundSphericalEye | null = null;
+  let activeAvatarIsMechanical = false;
+  let activeAvatarForceSpherical = false;
 
   let activeExpressions: Record<string, boolean> = {};
   let activeAccessories: AccessoryConfig[] = [];
@@ -463,6 +465,16 @@ import {
         smileEl.parentElement.insertBefore(frownClone, smileEl.nextSibling);
         boundMouthFrown = frownClone;
         boundMouthFrownIsAuto = true;
+        activeRigBindings.push({
+          el: frownClone,
+          id: frownClone.id,
+          label: "mouth_frown_auto",
+          cx: boundFrownCx,
+          cy: boundFrownCy,
+          bbox: { x: sb.x, y: sb.y, width: sb.width, height: sb.height },
+          baseTransform: frownClone.getAttribute("transform") || "",
+          directives: [],
+        });
       } catch (e) {
         console.warn("[SVGTuber] Could not auto-synthesize frown layer:", e);
       }
@@ -503,9 +515,15 @@ import {
     sphericalEyeL = bindSphericalEyeRig(svg, "left", boundEyeOpenL, boundEyeClosedL);
     sphericalEyeR = bindSphericalEyeRig(svg, "right", boundEyeOpenR, boundEyeClosedR);
 
-    // Precompute normalized horizontal offset (_sideOffset), anatomical 2.5D role (_partRole),
-    // and neck-anchored scale/skew pivot (_scaleCy) once at bind time for zero-overhead 60 FPS rendering.
-    classifyRigBindings25D(svg, activeRigBindings, computeTargetAnchorCenter(svg as any, svg));
+    // Precompute normalized ellipsoid coordinates (_sideOffset, _vertOffset), anatomical 3D role (_partRole),
+    // and mechanical vs. organic avatar profile once at bind time for zero-overhead 60 FPS rendering.
+    const geoProfile = classifyRigBindings25D(
+      svg,
+      activeRigBindings,
+      computeTargetAnchorCenter(svg as any, svg)
+    );
+    activeAvatarIsMechanical = geoProfile.isMechanical;
+    activeAvatarForceSpherical = geoProfile.forceSpherical;
 
     console.log(`[SVGTuber] Bound ${activeRigBindings.length} elements to rig directives.`);
 
@@ -571,8 +589,11 @@ import {
     if (hasOrganicLid) {
       return false;
     }
-    const titleText = `${svg.querySelector("title")?.textContent || ""} ${svg.getAttribute("sodipodi:docname") || ""}`;
-    if (/\b(robot|mech|cyber|droid)\b/i.test(titleText)) {
+    const titleText = `${svg.querySelector("title")?.textContent || ""} ${svg.getAttribute("sodipodi:docname") || ""}`.replace(
+      /[_.-]+/g,
+      " "
+    );
+    if (/\b(robot|mech|mecha|cyber|droid)\b/i.test(titleText)) {
       return true;
     }
     if (
@@ -1362,9 +1383,11 @@ import {
     const isPerspEnabled =
       perspSkewOverride.enabled !== undefined
         ? perspSkewOverride.enabled
-        : Boolean(p.perspectiveSkewEnabled);
+        : p.perspectiveSkewEnabled !== undefined
+          ? Boolean(p.perspectiveSkewEnabled)
+          : true;
     let globalPerspAmount = 0;
-    if (!isFreezeMode && isPerspEnabled) {
+    if (!isFreezeMode && isPerspEnabled && (!activeAvatarIsMechanical || activeAvatarForceSpherical)) {
       const rawAmt =
         perspSkewOverride.amount !== undefined
           ? perspSkewOverride.amount
@@ -1406,27 +1429,42 @@ import {
       globalPhysicsMult = isNaN(val) ? 1.0 : Math.max(0, val);
     }
 
-    for (let i = 0; i < activeRigBindings.length; i++) {
-      const b = activeRigBindings[i];
-      const el = b.el;
-      let tx = 0,
-        ty = 0,
-        rot = 0,
-        sx = 1,
-        sy = 1,
-        skewX = 0,
-        skewY = 0;
-      let bDistFactor: number | undefined;
-      let physicsDirective: DirectiveItem | null = null;
-      let hasSwayOnElement = false;
+    const headRootBinding = activeRigBindings.find((cand) => cand._isHeadRoot) || null;
+    const bodyRootBinding =
+      activeRigBindings.find(
+        (cand) =>
+          cand._isBodyRoot ||
+          (!cand._isHeadRoot &&
+            !cand.isAccessoryBinding &&
+            /^(layer_body|body|body_group|torso)$/i.test((cand.id || "").trim()))
+      ) || null;
 
-      // Subtle torso follow-through from waist pivot so the body leans naturally with the head
-      // instead of staying frozen like cardboard when the avatar's body group lacks explicit [Follow].
-      if (b._isBodyRoot && !isFreezeMode) {
-        tx += arcYaw * 0.16;
-        ty += arcPitch * 0.08;
-        rot += headRoll * 0.14;
-      }
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < activeRigBindings.length; i++) {
+        const b = activeRigBindings[i];
+        const isRootPass = b === headRootBinding || b === bodyRootBinding;
+        if ((pass === 0) !== isRootPass) continue;
+
+        const el = b.el;
+        let tx = 0,
+          ty = 0,
+          rot = 0,
+          sx = 1,
+          sy = 1,
+          skewX = 0,
+          skewY = 0;
+        let tipSwaySkewX = 0;
+        let bDistFactor: number | undefined;
+        let physicsDirective: DirectiveItem | null = null;
+        let hasSwayOnElement = false;
+
+        // Subtle torso follow-through from waist pivot so the body leans naturally with the head
+        // instead of staying frozen like cardboard when the avatar's body group lacks explicit [Follow].
+        if (b._isBodyRoot && !isFreezeMode) {
+          tx += arcYaw * 0.16;
+          ty += arcPitch * 0.08;
+          rot += headRoll * 0.14;
+        }
 
       for (let j = 0; j < b.directives.length; j++) {
         const d = b.directives[j];
@@ -1756,7 +1794,11 @@ import {
             d._angle = softArcDeg(stepped.position, maxSwayDeg);
             d._velocity = Math.max(-maxVel, Math.min(maxVel, stepped.velocity));
 
-            rot += d._angle;
+            if (b._partRole === "outer_back_hair" && headRootBinding) {
+              tipSwaySkewX += -d._angle * 0.65;
+            } else {
+              rot += d._angle;
+            }
 
             const swayX = parseFloat(params.swayx || "0");
             if (swayX !== 0) {
@@ -1876,6 +1918,9 @@ import {
           headYaw,
           headPitch,
           sideOffset: b._sideOffset || 0,
+          vertOffset: b._vertOffset || 0,
+          headRx: b._headRx,
+          headRy: b._headRy,
           partRole: b._partRole,
           isHeadRoot: Boolean(b._isHeadRoot),
           bilateralWide: Boolean(b._bilateralWide),
@@ -1959,48 +2004,116 @@ import {
         b._physicsState.vRot = 0;
       }
 
-      b._currentTx = tx;
-      b._currentTy = ty;
-      b._currentRot = rot;
-      if (!b._rotHistory) {
-        b._rotHistory = [];
-      }
-      b._rotHistory.push(rot);
-      if (b._rotHistory.length > 40) {
-        b._rotHistory.shift();
-      }
+        let rotCx = b.cx;
+        let rotCy = b.cy;
+        let scaleCx = b._scaleCx !== undefined ? b._scaleCx : b.cx;
+        let scaleCy = b._scaleCy !== undefined ? b._scaleCy : b.cy;
 
-      const mSign = b._mirrorSign || 1;
-      const emitTx = tx * mSign;
-      const emitRot = rot * mSign;
-      const emitSkewX = skewX * mSign;
-      const emitSkewY = skewY * mSign;
+        if (b._partRole === "outer_back_hair" && headRootBinding) {
+          tx = headRootBinding._currentTx || 0;
+          ty = headRootBinding._currentTy || 0;
+          rot = headRootBinding._currentRot || 0;
+          sx = headRootBinding._currentSx !== undefined ? headRootBinding._currentSx : 1;
+          sy = headRootBinding._currentSy !== undefined ? headRootBinding._currentSy : 1;
+          skewY = headRootBinding._currentSkewY || 0;
+          rotCx = headRootBinding.cx;
+          rotCy = headRootBinding.cy;
+          scaleCx = headRootBinding._scaleCx !== undefined ? headRootBinding._scaleCx : headRootBinding.cx;
+          scaleCy = headRootBinding._scaleCy !== undefined ? headRootBinding._scaleCy : headRootBinding.cy;
 
-      const animParts: string[] = [];
-      if (emitTx !== 0 || ty !== 0) {
-        animParts.push(`translate(${emitTx.toFixed(2)}, ${ty.toFixed(2)})`);
-      }
-      if (emitRot !== 0) {
-        animParts.push(`rotate(${emitRot.toFixed(2)}, ${b.cx.toFixed(2)}, ${b.cy.toFixed(2)})`);
-      }
-      const scaleCy = b._scaleCy !== undefined ? b._scaleCy : b.cy;
-      const pivotScaleSkew = formatPivotScaleSkewTransform(sx, sy, emitSkewX, emitSkewY, b.cx, scaleCy);
-      if (pivotScaleSkew) {
-        animParts.push(pivotScaleSkew);
-      }
+          if (globalPerspAmount > 0) {
+            const dPhi = Math.max(
+              -0.62,
+              Math.min(0.62, (softArcDeg(headYaw, 38) * 0.72 * globalPerspAmount * Math.PI) / 180)
+            );
+            const dTheta = Math.max(
+              -0.50,
+              Math.min(0.50, (softArcDeg(headPitch, 30) * 0.65 * globalPerspAmount * Math.PI) / 180)
+            );
+            tx += -Math.sin(dPhi) * (b._headRx || 120) * 0.12;
+            ty += -Math.sin(dTheta) * (b._headRy || 145) * 0.10;
+            sx *= 1 - (1 - Math.cos(dPhi)) * 0.14;
+          }
+        } else if (
+          b._partRole === "neck" &&
+          headRootBinding &&
+          (!activeAvatarIsMechanical || activeAvatarForceSpherical)
+        ) {
+          tx = 0;
+          ty = 0;
+          rot = 0;
+          const socketY = b._headSocketY || (b.bbox ? b.bbox.y + 24 : b.cy);
+          const headRotRad = ((headRootBinding._currentRot || 0) * Math.PI) / 180;
+          const headSocketDx =
+            (headRootBinding._currentTx || 0) - (socketY - headRootBinding.cy) * Math.sin(headRotRad);
+          let bodySocketDx = 0;
+          if (bodyRootBinding && bodyRootBinding.el && bodyRootBinding.el.contains(b.el)) {
+            const bodyRotRad = ((bodyRootBinding._currentRot || 0) * Math.PI) / 180;
+            bodySocketDx =
+              (bodyRootBinding._currentTx || 0) - (socketY - bodyRootBinding.cy) * Math.sin(bodyRotRad);
+          }
+          const remDx = headSocketDx * 0.92 - bodySocketDx;
+          const bottomY = b.bbox && b.bbox.height > 0 ? b.bbox.y + b.bbox.height : b.cy;
+          const neckSpan = Math.max(50, bottomY - socketY);
+          skewX += Math.max(-18, Math.min(18, -((Math.atan2(remDx, neckSpan) * 180) / Math.PI)));
+          scaleCy = bottomY;
+          const headTy = headRootBinding._currentTy || 0;
+          if (headTy < 0) {
+            sy *= 1 + Math.min(0.16, (-headTy / Math.max(80, b.bbox ? b.bbox.height : 120)) * 0.7);
+          }
+        }
 
-      if (el.style.transform) el.style.transform = "";
-      if (el.style.transformBox) el.style.transformBox = "";
-      if (el.style.transformOrigin) el.style.transformOrigin = "";
+        b._currentTx = tx;
+        b._currentTy = ty;
+        b._currentRot = rot;
+        b._currentSx = sx;
+        b._currentSy = sy;
+        b._currentSkewY = skewY;
+        if (!b._rotHistory) {
+          b._rotHistory = [];
+        }
+        b._rotHistory.push(rot);
+        if (b._rotHistory.length > 40) {
+          b._rotHistory.shift();
+        }
 
-      if (animParts.length > 0) {
-        const animStr = animParts.join(" ");
-        el.setAttribute("transform", b.baseTransform ? `${b.baseTransform.trim()} ${animStr}` : animStr);
-      } else {
-        if (b.baseTransform) {
-          el.setAttribute("transform", b.baseTransform.trim());
+        const mSign = b._mirrorSign || 1;
+        const emitTx = tx * mSign;
+        const emitRot = rot * mSign;
+        const emitSkewX = skewX * mSign;
+        const emitSkewY = skewY * mSign;
+
+        const animParts: string[] = [];
+        if (emitTx !== 0 || ty !== 0) {
+          animParts.push(`translate(${emitTx.toFixed(2)}, ${ty.toFixed(2)})`);
+        }
+        if (emitRot !== 0) {
+          animParts.push(`rotate(${emitRot.toFixed(2)}, ${rotCx.toFixed(2)}, ${rotCy.toFixed(2)})`);
+        }
+        const pivotScaleSkew = formatPivotScaleSkewTransform(sx, sy, emitSkewX, emitSkewY, scaleCx, scaleCy);
+        if (pivotScaleSkew) {
+          animParts.push(pivotScaleSkew);
+        }
+        if (Math.abs(tipSwaySkewX) > 0.01) {
+          const crownTopY = b.bbox && b.bbox.height > 0 ? b.bbox.y : b.cy;
+          animParts.push(
+            `translate(0.00, ${crownTopY.toFixed(2)}) skewX(${(tipSwaySkewX * mSign).toFixed(2)}) translate(0.00, ${(-crownTopY).toFixed(2)})`
+          );
+        }
+
+        if (el.style.transform) el.style.transform = "";
+        if (el.style.transformBox) el.style.transformBox = "";
+        if (el.style.transformOrigin) el.style.transformOrigin = "";
+
+        if (animParts.length > 0) {
+          const animStr = animParts.join(" ");
+          el.setAttribute("transform", b.baseTransform ? `${b.baseTransform.trim()} ${animStr}` : animStr);
         } else {
-          el.removeAttribute("transform");
+          if (b.baseTransform) {
+            el.setAttribute("transform", b.baseTransform.trim());
+          } else {
+            el.removeAttribute("transform");
+          }
         }
       }
     }
@@ -2131,12 +2244,17 @@ import {
       if (boundMouthFrown) {
         boundMouthFrown.style.display = showFrown ? "inline" : "none";
         if (showFrown && boundMouthFrownIsAuto) {
+          const frownRigBound = activeRigBindings.some((rb) => rb.el === boundMouthFrown);
+          const curFrownTransform = frownRigBound
+            ? boundMouthFrown.getAttribute("transform") || ""
+            : "";
           const frownArc = 0.65 + frownVal * 0.35;
           const puckerScaleX = 1.0 - puckerVal * 0.42;
           const jx = jawXVal * 7.0;
+          const frownPose = `translate(${jx.toFixed(2)}, 2.5) translate(${boundFrownCx.toFixed(2)}, ${boundFrownCy.toFixed(2)}) scale(${puckerScaleX.toFixed(3)}, ${(-frownArc).toFixed(3)}) translate(${(-boundFrownCx).toFixed(2)}, ${(-boundFrownCy).toFixed(2)})`;
           boundMouthFrown.setAttribute(
             "transform",
-            `translate(${jx.toFixed(2)}, 2.5) translate(${boundFrownCx.toFixed(2)}, ${boundFrownCy.toFixed(2)}) scale(${puckerScaleX.toFixed(3)}, ${(-frownArc).toFixed(3)}) translate(${(-boundFrownCx).toFixed(2)}, ${(-boundFrownCy).toFixed(2)})`
+            curFrownTransform ? `${curFrownTransform.trim()} ${frownPose}` : frownPose
           );
         }
       }

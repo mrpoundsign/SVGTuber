@@ -3220,7 +3220,7 @@ function syncSettingsToUI(s) {
     if (sliderDepthZoom)
       sliderDepthZoom.value = String(t.depthZoomAmount !== void 0 ? t.depthZoomAmount : 0.25);
     if (checkboxPerspectiveSkew)
-      checkboxPerspectiveSkew.checked = Boolean(t.perspectiveSkewEnabled);
+      checkboxPerspectiveSkew.checked = t.perspectiveSkewEnabled !== false;
     if (sliderPerspectiveAmount)
       sliderPerspectiveAmount.value = String(t.perspectiveSkewAmount !== void 0 ? t.perspectiveSkewAmount : 1);
   }
@@ -3325,7 +3325,7 @@ function updateSliderLabels() {
 function collectSettingsFromUI() {
   const validPort = activeSettings?.port && activeSettings.port > 0 && activeSettings.port <= 65535 ? activeSettings.port : 7420;
   return {
-    version: 1,
+    version: activeSettings?.version || 3,
     port: validPort,
     streamerMode: streamerModeEnabled,
     tracking: {
@@ -3366,7 +3366,7 @@ function collectSettingsFromUI() {
       depthZoomAmount: parseFloat(
         sliderDepthZoom?.value !== void 0 ? sliderDepthZoom.value : "0.25"
       ),
-      perspectiveSkewEnabled: checkboxPerspectiveSkew ? checkboxPerspectiveSkew.checked : false,
+      perspectiveSkewEnabled: checkboxPerspectiveSkew ? checkboxPerspectiveSkew.checked : true,
       perspectiveSkewAmount: parseFloat(
         sliderPerspectiveAmount?.value !== void 0 ? sliderPerspectiveAmount.value : "1.0"
       ),
@@ -3666,6 +3666,18 @@ window.addEventListener("keydown", (e) => {
 });
 var avatarSelect = document.getElementById("avatar-select");
 var btnRefreshAvatars = document.getElementById("btn-refresh-avatars");
+var btnCopyAvatar = document.getElementById("btn-copy-avatar");
+var copyAvatarModal = document.getElementById("copy-avatar-modal");
+var btnCloseCopyAvatar = document.getElementById("btn-close-copy-avatar");
+var btnCancelCopyAvatar = document.getElementById("btn-cancel-copy-avatar");
+var btnConfirmCopyAvatar = document.getElementById("btn-confirm-copy-avatar");
+var copyAvatarSourceLabel = document.getElementById("copy-avatar-source-label");
+var copyAvatarDirLabel = document.getElementById("copy-avatar-dir-label");
+var copyAvatarNameInput = document.getElementById("copy-avatar-name-input");
+var copyAvatarOverwriteRow = document.getElementById("copy-avatar-overwrite-row");
+var copyAvatarOverwriteCheck = document.getElementById("copy-avatar-overwrite-check");
+var copyAvatarError = document.getElementById("copy-avatar-error");
+var latestAvatarDir = "";
 function reloadAvatarFrame() {
   const frame = document.getElementById("avatar-frame");
   if (frame) {
@@ -3678,12 +3690,30 @@ function formatBuiltinDisplayLabel(fileOrKey) {
   }
   return fileOrKey;
 }
+function suggestCopyAvatarFilename(sourceKey) {
+  let clean = (sourceKey || "avatar.svg").trim();
+  if (clean.toLowerCase().startsWith("@default~")) {
+    clean = clean.slice("@default~".length);
+  }
+  const slashIdx = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
+  if (slashIdx >= 0) {
+    clean = clean.slice(slashIdx + 1);
+  }
+  if (clean.toLowerCase().endsWith(".svg")) {
+    clean = clean.slice(0, -4);
+  }
+  clean = clean.replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") || "avatar";
+  return `${clean}_custom.svg`;
+}
 async function loadAvatars() {
   if (!avatarSelect) return;
   try {
     const res = await fetch(`/api/avatars?t=${Date.now()}`);
     if (!res.ok) return;
     const data = await res.json();
+    if (typeof data.avatarDir === "string" && data.avatarDir) {
+      latestAvatarDir = data.avatarDir;
+    }
     const current = data.currentAvatar || "";
     const options = Array.isArray(data.options) ? data.options.filter((o) => o && typeof o.value === "string" && !o.value.toLowerCase().startsWith("accessories/")) : (data.avatars || []).filter((av) => !av.toLowerCase().startsWith("accessories/")).map((av) => ({ value: av, label: formatBuiltinDisplayLabel(av), builtin: av.toLowerCase().startsWith("@default~") }));
     avatarSelect.innerHTML = "";
@@ -3708,6 +3738,142 @@ async function loadAvatars() {
   } catch (err) {
     console.error("[Studio Tracker] Error loading avatars:", err);
   }
+}
+function openCopyAvatarModal() {
+  if (!copyAvatarModal) return;
+  const selected = avatarSelect?.value || "@default~avatar.svg";
+  if (copyAvatarSourceLabel) {
+    copyAvatarSourceLabel.textContent = formatBuiltinDisplayLabel(selected);
+  }
+  if (copyAvatarDirLabel) {
+    const rawDir = latestAvatarDir || "~/Documents/SVGTuber";
+    copyAvatarDirLabel.textContent = maskSensitivePath(rawDir, streamerModeEnabled);
+  }
+  if (copyAvatarNameInput) {
+    copyAvatarNameInput.value = suggestCopyAvatarFilename(selected);
+  }
+  if (copyAvatarOverwriteRow) {
+    copyAvatarOverwriteRow.style.display = "none";
+  }
+  if (copyAvatarOverwriteCheck) {
+    copyAvatarOverwriteCheck.checked = false;
+  }
+  if (copyAvatarError) {
+    copyAvatarError.style.display = "none";
+    copyAvatarError.textContent = "";
+  }
+  copyAvatarModal.style.display = "flex";
+  setTimeout(() => {
+    if (copyAvatarNameInput) {
+      copyAvatarNameInput.focus();
+      const dotIdx = copyAvatarNameInput.value.toLowerCase().lastIndexOf(".svg");
+      if (dotIdx > 0) {
+        copyAvatarNameInput.setSelectionRange(0, dotIdx);
+      } else {
+        copyAvatarNameInput.select();
+      }
+    }
+  }, 20);
+}
+function closeCopyAvatarModal() {
+  if (!copyAvatarModal) return;
+  copyAvatarModal.style.display = "none";
+}
+async function submitCopyAvatar() {
+  if (!copyAvatarNameInput || !btnConfirmCopyAvatar) return;
+  const rawName = copyAvatarNameInput.value.trim();
+  if (!rawName) {
+    if (copyAvatarError) {
+      copyAvatarError.textContent = "Please enter a filename for your new avatar SVG.";
+      copyAvatarError.style.display = "block";
+    }
+    copyAvatarNameInput.focus();
+    return;
+  }
+  const source = avatarSelect?.value || "";
+  const overwrite = Boolean(copyAvatarOverwriteCheck?.checked);
+  btnConfirmCopyAvatar.disabled = true;
+  const prevBtnText = btnConfirmCopyAvatar.textContent;
+  btnConfirmCopyAvatar.textContent = "Saving...";
+  if (copyAvatarError) {
+    copyAvatarError.style.display = "none";
+  }
+  try {
+    const res = await fetch("/api/avatars/copy", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source,
+        name: rawName,
+        overwrite,
+        switchTo: true
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 409) {
+      if (copyAvatarOverwriteRow) {
+        copyAvatarOverwriteRow.style.display = "flex";
+      }
+      if (copyAvatarError) {
+        copyAvatarError.textContent = data.error || "A file with that name already exists in your avatars folder. Check 'Overwrite' or pick another name.";
+        copyAvatarError.style.display = "block";
+      }
+      return;
+    }
+    if (!res.ok) {
+      throw new Error(data.error || `Failed to copy avatar (${res.status})`);
+    }
+    closeCopyAvatarModal();
+    await loadAvatars();
+    reloadAvatarFrame();
+    await loadExpressions();
+    await loadAccessories();
+    if (btnCopyAvatar) {
+      const origLabel = btnCopyAvatar.textContent;
+      btnCopyAvatar.textContent = `\u2713 Saved ${data.avatar || ""}`;
+      setTimeout(() => {
+        btnCopyAvatar.textContent = origLabel || "\u{1F4CB} Copy to Edit";
+      }, 2200);
+    }
+  } catch (err) {
+    if (copyAvatarError) {
+      copyAvatarError.textContent = err?.message || "Could not copy avatar.";
+      copyAvatarError.style.display = "block";
+    }
+  } finally {
+    btnConfirmCopyAvatar.disabled = false;
+    btnConfirmCopyAvatar.textContent = prevBtnText || "\u{1F4BE} Save & Switch";
+  }
+}
+if (btnCopyAvatar) {
+  btnCopyAvatar.addEventListener("click", openCopyAvatarModal);
+}
+if (btnCloseCopyAvatar) {
+  btnCloseCopyAvatar.addEventListener("click", closeCopyAvatarModal);
+}
+if (btnCancelCopyAvatar) {
+  btnCancelCopyAvatar.addEventListener("click", closeCopyAvatarModal);
+}
+if (btnConfirmCopyAvatar) {
+  btnConfirmCopyAvatar.addEventListener("click", submitCopyAvatar);
+}
+if (copyAvatarModal) {
+  copyAvatarModal.addEventListener("click", (e) => {
+    if (e.target === copyAvatarModal) {
+      closeCopyAvatarModal();
+    }
+  });
+}
+if (copyAvatarNameInput) {
+  copyAvatarNameInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      submitCopyAvatar();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      closeCopyAvatarModal();
+    }
+  });
 }
 if (avatarSelect) {
   avatarSelect.addEventListener("change", async (e) => {
@@ -4826,6 +4992,9 @@ function applyStreamerMode(enabled, persist = true, saveServer = true) {
   }
   if (configPathDisplay && rawConfigPath) {
     configPathDisplay.textContent = maskSensitivePath(rawConfigPath, enabled);
+  }
+  if (copyAvatarDirLabel) {
+    copyAvatarDirLabel.textContent = maskSensitivePath(latestAvatarDir || "~/Documents/SVGTuber", enabled);
   }
   if (persist) {
     try {

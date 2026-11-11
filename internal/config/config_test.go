@@ -120,8 +120,11 @@ func TestConfig_AutoUpgrade(t *testing.T) {
 	}
 
 	settings := mgr.Get()
-	if settings.Version != 2 {
-		t.Errorf("Expected auto-upgraded Version 2, got %d", settings.Version)
+	if settings.Version != 3 {
+		t.Errorf("Expected auto-upgraded Version 3, got %d", settings.Version)
+	}
+	if !settings.Tracking.PerspectiveSkewEnabled {
+		t.Errorf("Expected PerspectiveSkewEnabled to be enabled on upgrade to Version 3")
 	}
 	if filepath.Clean(settings.AvatarDir) != filepath.Clean("/home/user/stream") {
 		t.Errorf("Expected AvatarDir %q, got %q", filepath.Clean("/home/user/stream"), settings.AvatarDir)
@@ -130,13 +133,25 @@ func TestConfig_AutoUpgrade(t *testing.T) {
 		t.Errorf("Expected CurrentAvatar 'avatar.svg', got %q", settings.CurrentAvatar)
 	}
 
-	// Verify file on disk was upgraded
+	// Verify file on disk was upgraded, and explicit opt-out in v3 persists across reloads
 	mgrReloaded, err := NewManager(cfgPath)
 	if err != nil {
 		t.Fatalf("Reloading upgraded config failed: %v", err)
 	}
-	if mgrReloaded.Get().Version != 2 {
-		t.Errorf("Expected disk file to have Version 2, got %d", mgrReloaded.Get().Version)
+	if mgrReloaded.Get().Version != 3 {
+		t.Errorf("Expected disk file to have Version 3, got %d", mgrReloaded.Get().Version)
+	}
+	optedOut := mgrReloaded.Get()
+	optedOut.Tracking.PerspectiveSkewEnabled = false
+	if err := mgrReloaded.Update(optedOut); err != nil {
+		t.Fatalf("Update failed: %v", err)
+	}
+	mgrOptOut, err := NewManager(cfgPath)
+	if err != nil {
+		t.Fatalf("Reloading opted-out v3 config failed: %v", err)
+	}
+	if mgrOptOut.Get().Tracking.PerspectiveSkewEnabled {
+		t.Errorf("Expected explicit v3 PerspectiveSkewEnabled=false to persist across reloads")
 	}
 }
 

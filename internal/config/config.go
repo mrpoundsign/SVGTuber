@@ -140,7 +140,7 @@ type Settings struct {
 // DefaultSettings returns a initialized Settings object with tuned defaults.
 func DefaultSettings() Settings {
 	return Settings{
-		Version: 2,
+		Version: 3,
 		Port:    DefaultPort,
 		Tracking: TrackingSettings{
 			MouthGain:        1.4,
@@ -174,7 +174,7 @@ func DefaultSettings() Settings {
 			PhysicsEnabled:         true,
 			PhysicsAmount:          1.0,
 			DepthZoomAmount:        0.25,
-			PerspectiveSkewEnabled: false,
+			PerspectiveSkewEnabled: true,
 			PerspectiveSkewAmount:  1.0,
 			Calibration:            DefaultCalibrationProfile(),
 		},
@@ -544,6 +544,9 @@ func (m *Manager) RemoveAccessoryForAvatar(avatarKey string, id string) error {
 // Update updates the active settings and persists them to disk.
 func (m *Manager) Update(newSettings Settings) error {
 	m.mu.Lock()
+	if newSettings.Version < 3 {
+		newSettings.Version = 3
+	}
 	if newSettings.Port <= 0 || newSettings.Port > 65535 {
 		if m.settings.Port > 0 && m.settings.Port <= 65535 {
 			newSettings.Port = m.settings.Port
@@ -677,10 +680,16 @@ func (m *Manager) Load() error {
 		return fmt.Errorf("parsing settings JSON: %w", err)
 	}
 
-	// Auto-upgrade version and split legacy AvatarPath into AvatarDir and CurrentAvatar
+	// Auto-upgrade version, split legacy AvatarPath into AvatarDir/CurrentAvatar,
+	// and enable organic 3D spherical head wrap on upgrade to Version 3.
 	upgraded := false
 	if s.Version < 2 {
 		s.Version = 2
+		upgraded = true
+	}
+	if s.Version < 3 {
+		s.Tracking.PerspectiveSkewEnabled = true
+		s.Version = 3
 		upgraded = true
 	}
 	if s.AvatarPath != "" {
@@ -791,6 +800,9 @@ func (m *Manager) Load() error {
 	}
 	if s.Tracking.PhysicsAmount <= 0 && !strings.Contains(string(data), "physicsAmount") {
 		s.Tracking.PhysicsAmount = 1.0
+	}
+	if !strings.Contains(string(data), "perspectiveSkewEnabled") {
+		s.Tracking.PerspectiveSkewEnabled = true
 	}
 	if s.Tracking.PerspectiveSkewAmount <= 0 && !strings.Contains(string(data), "perspectiveSkewAmount") {
 		s.Tracking.PerspectiveSkewAmount = 1.0
