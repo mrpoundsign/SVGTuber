@@ -201,6 +201,10 @@ var (
 		"ismouthopen": true,
 		"issmiling":   true,
 		"isspeaking":  true,
+		"isfrowning":  true,
+		"istongueout": true,
+		"islaughing":  true,
+		"isshouting":  true,
 	}
 )
 

@@ -16,7 +16,7 @@ func GetToolDefinitions() []Tool {
 				Properties: map[string]PropertySchema{
 					"svg_path": {
 						Type:        "string",
-						Description: "Path to the SVG file to inspect",
+						Description: "Path to the SVG file to inspect, or an embedded default key (e.g. '@default~avatar.svg', '@default~cow_avatar.svg')",
 					},
 				},
 				Required: []string{"svg_path"},
@@ -92,7 +92,7 @@ func GetToolDefinitions() []Tool {
 				Properties: map[string]PropertySchema{
 					"svg_path": {
 						Type:        "string",
-						Description: "Absolute path to the SVG file to inspect",
+						Description: "Absolute path to the SVG file to inspect, or an embedded default key (e.g. '@default~avatar.svg')",
 					},
 				},
 				Required: []string{"svg_path"},

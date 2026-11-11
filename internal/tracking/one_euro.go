@@ -130,39 +130,69 @@ type PoseFilter struct {
 	visemeO     *OneEuroFilter
 }
 
-// NewPoseFilter initializes a full set of filters tuned for avatar animation.
+// NewPoseFilter initializes a full set of 1€ filters tuned for physical units:
+// degree-space head rotations use calm resting minCutoff (0.80 Hz) with moderate speed beta (0.012)
+// so resting landmark noise and profile PnP spikes stay smooth while normal turns remain responsive,
+// and normalized [0..1] blendshapes use unit-matched beta (0.25-0.50) for snappy expressions/syllables.
 func NewPoseFilter() *PoseFilter {
-	return &PoseFilter{
-		yaw:         NewOneEuroFilter(1.0, 0.005, 1.0),
-		pitch:       NewOneEuroFilter(1.0, 0.005, 1.0),
-		roll:        NewOneEuroFilter(1.0, 0.005, 1.0),
-		x:           NewOneEuroFilter(1.0, 0.005, 1.0),
-		y:           NewOneEuroFilter(1.0, 0.005, 1.0),
-		z:           NewOneEuroFilter(1.0, 0.005, 1.0),
-		eyeX:        NewOneEuroFilter(1.2, 0.01, 1.0),
-		eyeY:        NewOneEuroFilter(1.2, 0.01, 1.0),
-		blinkL:      NewOneEuroFilter(1.5, 0.02, 1.0), // Snappier for blinks
-		blinkR:      NewOneEuroFilter(1.5, 0.02, 1.0),
-		mouthOpen:   NewOneEuroFilter(1.2, 0.01, 1.0),
-		smile:       NewOneEuroFilter(1.0, 0.007, 1.0),
-		browUp:      NewOneEuroFilter(1.0, 0.007, 1.0),
-		browL:       NewOneEuroFilter(1.2, 0.01, 1.0),
-		browR:       NewOneEuroFilter(1.2, 0.01, 1.0),
-		cheekPuff:   NewOneEuroFilter(1.2, 0.01, 1.0),
-		mouthPucker: NewOneEuroFilter(1.2, 0.01, 1.0),
-		tongueOut:   NewOneEuroFilter(1.4, 0.015, 1.0),
-		frown:       NewOneEuroFilter(1.0, 0.007, 1.0),
-		jawX:        NewOneEuroFilter(1.2, 0.01, 1.0),
-		noseSneer:   NewOneEuroFilter(1.2, 0.01, 1.0),
-		eyeSquintL:  NewOneEuroFilter(1.2, 0.01, 1.0),
-		eyeSquintR:  NewOneEuroFilter(1.2, 0.01, 1.0),
-		audioPitch:  NewOneEuroFilter(1.2, 0.01, 1.0),
-		visemeA:     NewOneEuroFilter(1.6, 0.02, 1.0),
-		visemeI:     NewOneEuroFilter(1.6, 0.02, 1.0),
-		visemeU:     NewOneEuroFilter(1.6, 0.02, 1.0),
-		visemeE:     NewOneEuroFilter(1.6, 0.02, 1.0),
-		visemeO:     NewOneEuroFilter(1.6, 0.02, 1.0),
+	pf := &PoseFilter{
+		yaw:         NewOneEuroFilter(0.80, 0.012, 1.0),
+		pitch:       NewOneEuroFilter(0.80, 0.012, 1.0),
+		roll:        NewOneEuroFilter(0.80, 0.012, 1.0),
+		x:           NewOneEuroFilter(0.75, 0.25, 1.0),
+		y:           NewOneEuroFilter(0.75, 0.25, 1.0),
+		z:           NewOneEuroFilter(0.75, 0.25, 1.0),
+		eyeX:        NewOneEuroFilter(1.0, 0.30, 1.0),
+		eyeY:        NewOneEuroFilter(1.0, 0.30, 1.0),
+		blinkL:      NewOneEuroFilter(1.6, 0.50, 1.0),
+		blinkR:      NewOneEuroFilter(1.6, 0.50, 1.0),
+		mouthOpen:   NewOneEuroFilter(1.1, 0.35, 1.0),
+		smile:       NewOneEuroFilter(0.90, 0.25, 1.0),
+		browUp:      NewOneEuroFilter(0.95, 0.25, 1.0),
+		browL:       NewOneEuroFilter(1.0, 0.30, 1.0),
+		browR:       NewOneEuroFilter(1.0, 0.30, 1.0),
+		cheekPuff:   NewOneEuroFilter(1.0, 0.25, 1.0),
+		mouthPucker: NewOneEuroFilter(1.0, 0.25, 1.0),
+		tongueOut:   NewOneEuroFilter(1.4, 0.40, 1.0),
+		frown:       NewOneEuroFilter(0.90, 0.25, 1.0),
+		jawX:        NewOneEuroFilter(1.0, 0.30, 1.0),
+		noseSneer:   NewOneEuroFilter(1.0, 0.25, 1.0),
+		eyeSquintL:  NewOneEuroFilter(1.0, 0.25, 1.0),
+		eyeSquintR:  NewOneEuroFilter(1.0, 0.25, 1.0),
+		audioPitch:  NewOneEuroFilter(1.1, 0.25, 1.0),
+		visemeA:     NewOneEuroFilter(1.6, 0.45, 1.0),
+		visemeI:     NewOneEuroFilter(1.6, 0.45, 1.0),
+		visemeU:     NewOneEuroFilter(1.6, 0.45, 1.0),
+		visemeE:     NewOneEuroFilter(1.6, 0.45, 1.0),
+		visemeO:     NewOneEuroFilter(1.6, 0.45, 1.0),
 	}
+	return pf
+}
+
+// SetPoseSmoothing adjusts filter resting cutoff frequencies according to the user's PoseSmoothing
+// strength multiplier (1.0 = default balanced, >1.0 = calmer/smoother, <1.0 = rawer/snappier).
+func (pf *PoseFilter) SetPoseSmoothing(poseSmoothing float64) {
+	if poseSmoothing <= 0 || math.IsNaN(poseSmoothing) {
+		poseSmoothing = 1.0
+	}
+	s := math.Max(0.15, math.Min(5.0, poseSmoothing))
+	exprS := math.Sqrt(s)
+
+	pf.yaw.minCutoff = 0.80 / s
+	pf.pitch.minCutoff = 0.80 / s
+	pf.roll.minCutoff = 0.80 / s
+	pf.x.minCutoff = 0.75 / s
+	pf.y.minCutoff = 0.75 / s
+	pf.z.minCutoff = 0.75 / s
+
+	pf.eyeX.minCutoff = 1.0 / exprS
+	pf.eyeY.minCutoff = 1.0 / exprS
+	pf.smile.minCutoff = 0.90 / exprS
+	pf.browUp.minCutoff = 0.95 / exprS
+	pf.browL.minCutoff = 1.0 / exprS
+	pf.browR.minCutoff = 1.0 / exprS
+	pf.frown.minCutoff = 0.90 / exprS
+	pf.jawX.minCutoff = 1.0 / exprS
 }
 
 // Reset clears all filters in the bank.

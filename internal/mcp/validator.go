@@ -3,7 +3,6 @@ package mcp
 import (
 	"fmt"
 	"math"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -30,15 +29,15 @@ type RigValidationReport struct {
 	Summary        string            `json:"summary"`
 }
 
-// ValidateSVGRig inspects an SVG avatar file on disk and verifies geometric and directive integrity.
+// ValidateSVGRig inspects an SVG avatar file (or "@default~<name>" embedded asset) and verifies geometric and directive integrity.
 func ValidateSVGRig(filePath string) (*RigValidationReport, error) {
-	data, err := os.ReadFile(filePath)
+	data, resolvedPath, _, err := readSVGSource(filePath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read svg file: %w", err)
+		return nil, err
 	}
 
 	report := &RigValidationReport{
-		FilePath: filePath,
+		FilePath: resolvedPath,
 		IsValid:  true,
 		Issues:   make([]ValidationIssue, 0),
 	}
@@ -86,6 +85,11 @@ func ValidateSVGRig(filePath string) (*RigValidationReport, error) {
 	}
 
 	report.RiggedElements = len(rigDef.Elements)
+
+	riggedByID := make(map[string]bool, len(rigDef.Elements))
+	for _, el := range rigDef.Elements {
+		riggedByID[el.ID] = true
+	}
 
 	// 3. Inspect every rigged element for universal pivot and parameter safety
 	var hasBlinkLeftOpen, hasBlinkRightOpen, hasBlinkLeftClosed, hasBlinkRightClosed bool
@@ -152,6 +156,20 @@ func ValidateSVGRig(filePath string) (*RigValidationReport, error) {
 						Title:       fmt.Sprintf("Right whisker '%s' should anchor with 'pivot: left'", el.ID),
 						Description: "Right whiskers attach to the face on their left margin; pivoting from right causes whisker tips to stay fixed while roots detach from the cheek.",
 						Fix:         "Add 'pivot: left' to the Sway directive.",
+					})
+				}
+			}
+
+			// Check Chain directive explicit parent reference if provided (parent is optional and auto-discovers DOM/sequence parent when omitted)
+			if dType == "chain" {
+				parentRef := strings.TrimSpace(strings.TrimPrefix(d.Params["parent"], "#"))
+				if parentRef != "" && !riggedByID[parentRef] && !strings.Contains(svgContent, fmt.Sprintf(`id="%s"`, parentRef)) && !strings.Contains(svgContent, fmt.Sprintf(`id='%s'`, parentRef)) {
+					report.Issues = append(report.Issues, ValidationIssue{
+						Severity:    "WARNING",
+						ElementID:   el.ID,
+						Title:       fmt.Sprintf("Chain directive on '%s' references missing parent '#%s'", el.ID, parentRef),
+						Description: fmt.Sprintf("No element with id='%s' was found in the SVG, so this Chain segment will remain static.", parentRef),
+						Fix:         fmt.Sprintf("Verify the upstream group ID matches '#%s' (or omit 'parent:' to auto-discover from DOM hierarchy/sequence).", parentRef),
 					})
 				}
 			}

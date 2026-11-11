@@ -496,6 +496,35 @@ func (e *Engine) Process(raw FaceFrame) ParamFrame {
 			e.glareAssist = ts.Calibration.GlareAssist
 			e.smileWeightL = ts.Calibration.SmileWeightL
 			e.smileWeightR = ts.Calibration.SmileWeightR
+		} else if e.calibrated || e.blinkClosedL < 0.999 || e.blinkClosedR < 0.999 || e.blinkOpenL > 0 || e.blinkOpenR > 0 {
+			e.calibrated = false
+			e.neutralYaw = 0
+			e.neutralPitch = 0
+			e.neutralRoll = 0
+			e.neutralX = 0
+			e.neutralY = 0
+			e.neutralZ = 0
+			e.neutralEyeX = 0
+			e.neutralEyeY = 0
+			e.neutralSmile = 0
+			e.neutralMouth = 0
+			e.neutralBrowL = 0
+			e.neutralBrowR = 0
+			e.neutralPucker = 0
+			e.neutralFrown = 0
+			e.neutralCheekPuff = 0
+			e.neutralNoseSneer = 0
+			e.neutralJawX = 0
+			e.neutralSquintL = 0
+			e.neutralSquintR = 0
+			e.neutralPitchHz = 0
+			e.blinkOpenL = 0
+			e.blinkOpenR = 0
+			e.blinkClosedL = 1.0
+			e.blinkClosedR = 1.0
+			e.glareAssist = false
+			e.smileWeightL = 0.5
+			e.smileWeightR = 0.5
 		}
 	} else {
 		def := config.DefaultSettings()
@@ -556,6 +585,12 @@ func (e *Engine) Process(raw FaceFrame) ParamFrame {
 	if frownThresh <= 0 {
 		frownThresh = 0.40
 	}
+
+	poseSmoothing := ts.PoseSmoothing
+	if poseSmoothing <= 0 || math.IsNaN(poseSmoothing) {
+		poseSmoothing = 1.0
+	}
+	e.filter.SetPoseSmoothing(poseSmoothing)
 
 	// Compute audio volume, vowel visemes, voice pitch, and speech/shout/laugh state
 	var audioMouth float64
@@ -654,6 +689,7 @@ func (e *Engine) Process(raw FaceFrame) ParamFrame {
 			VisemeE:          filtVisemeE,
 			VisemeO:          filtVisemeO,
 			BounceAmount:           bounceAmount,
+			PoseSmoothing:          poseSmoothing,
 			PhysicsEnabled:         physicsEnabled,
 			PhysicsAmount:          physicsAmount,
 			DepthZoomAmount:        ts.DepthZoomAmount,
@@ -718,6 +754,7 @@ func (e *Engine) Process(raw FaceFrame) ParamFrame {
 			FrownThreshold:   frownThresh,
 			AudioVolume:      audioVolume,
 			BounceAmount:           bounceAmount,
+			PoseSmoothing:          poseSmoothing,
 			PhysicsEnabled:         physicsEnabled,
 			PhysicsAmount:          physicsAmount,
 			DepthZoomAmount:        ts.DepthZoomAmount,
@@ -733,11 +770,11 @@ func (e *Engine) Process(raw FaceFrame) ParamFrame {
 		}
 	}
 
-	// Calibrate angles and translation, scaled by tunable multipliers
+	// Calibrate angles and translation, scaled by tunable multipliers and bounded to physiological limits
 	calYawDeg := raw.Yaw - e.neutralYaw
-	yaw := calYawDeg * ts.YawMultiplier
-	pitch := (raw.Pitch - e.neutralPitch) * ts.PitchMultiplier
-	roll := (raw.Roll - e.neutralRoll) * ts.RollMultiplier
+	yaw := math.Max(-65.0, math.Min(65.0, calYawDeg*ts.YawMultiplier))
+	pitch := math.Max(-50.0, math.Min(50.0, (raw.Pitch-e.neutralPitch)*ts.PitchMultiplier))
+	roll := math.Max(-45.0, math.Min(45.0, (raw.Roll-e.neutralRoll)*ts.RollMultiplier))
 	x := raw.X - e.neutralX
 	y := raw.Y - e.neutralY
 	if e.neutralZ == 0 && math.Abs(raw.Z) > 2.0 {
@@ -991,6 +1028,7 @@ func (e *Engine) Process(raw FaceFrame) ParamFrame {
 		VisemeE:          filtVisemeE,
 		VisemeO:          filtVisemeO,
 		BounceAmount:           bounceAmount,
+		PoseSmoothing:          poseSmoothing,
 		PhysicsEnabled:         physicsEnabled,
 		PhysicsAmount:          physicsAmount,
 		DepthZoomAmount:        ts.DepthZoomAmount,

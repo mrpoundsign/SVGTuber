@@ -8,8 +8,48 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/mrpoundsign/SVGTuber/internal/defaults"
 	"github.com/mrpoundsign/SVGTuber/internal/rig"
 )
+
+// readSVGSource loads raw SVG bytes from either an embedded "@default~<name>" / "<name> (default)"
+// asset or a local disk path, returning (bytes, canonicalNameOrPath, isBuiltin, error).
+func readSVGSource(svgPath string) ([]byte, string, bool, error) {
+	trimmed := strings.TrimSpace(svgPath)
+	if trimmed == "" {
+		return nil, "", false, errors.New("svg_path cannot be empty")
+	}
+	if lower := strings.ToLower(trimmed); strings.HasSuffix(lower, " (default)") {
+		trimmed = defaults.BuiltinKey(strings.TrimSpace(trimmed[:len(trimmed)-len(" (default)")]))
+	}
+	if builtinName, ok := defaults.ParseBuiltinKey(trimmed); ok {
+		if data, err := defaults.ReadAvatar(builtinName); err == nil {
+			return data, defaults.BuiltinKey(builtinName), true, nil
+		}
+		if data, err := defaults.ReadAccessory(builtinName); err == nil {
+			return data, defaults.BuiltinKey(builtinName), true, nil
+		}
+		return nil, "", true, fmt.Errorf("unknown built-in default SVG %q", builtinName)
+	}
+	data, err := os.ReadFile(trimmed)
+	if err != nil {
+		return nil, "", false, fmt.Errorf("failed to read svg file: %w", err)
+	}
+	return data, trimmed, false, nil
+}
+
+func resolveWriteTarget(svgPath, outputPath string, isBuiltin bool) (string, error) {
+	if strings.TrimSpace(outputPath) != "" {
+		if _, ok := defaults.ParseBuiltinKey(outputPath); ok {
+			return "", errors.New("output_path cannot overwrite a read-only @default~ embedded asset; specify a local file path")
+		}
+		return outputPath, nil
+	}
+	if isBuiltin {
+		return "", fmt.Errorf("cannot modify embedded default %q in-place; pass output_path (e.g. ~/Documents/SVGTuber/custom_avatar.svg) to save a customized copy", defaults.FormatDisplayLabel(svgPath))
+	}
+	return svgPath, nil
+}
 
 var (
 	directivePattern = regexp.MustCompile(`\[([A-Za-z]+)\s*\{([^}]+)\}\]`)
@@ -63,14 +103,14 @@ type AutoRigResult struct {
 
 // InspectRig provides a fast, low-token summary of an SVG rig.
 func InspectRig(svgPath string) (*CompactRigReport, error) {
-	data, err := os.ReadFile(svgPath)
+	data, resolvedPath, _, err := readSVGSource(svgPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read svg file: %w", err)
+		return nil, err
 	}
 
 	content := string(data)
 	report := &CompactRigReport{
-		SVGPath: svgPath,
+		SVGPath: resolvedPath,
 	}
 
 	// Extract viewBox if present
@@ -164,9 +204,13 @@ func ApplyDirectives(svgPath string, tags []ElementTag, outputPath string) (*Tag
 		return nil, errors.New("tags list cannot be empty")
 	}
 
-	data, err := os.ReadFile(svgPath)
+	data, resolvedPath, isBuiltin, err := readSVGSource(svgPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read svg file: %w", err)
+		return nil, err
+	}
+	targetOut, err := resolveWriteTarget(resolvedPath, outputPath, isBuiltin)
+	if err != nil {
+		return nil, err
 	}
 
 	content := ensureInkscapeNamespace(string(data))
@@ -206,16 +250,12 @@ func ApplyDirectives(svgPath string, tags []ElementTag, outputPath string) (*Tag
 		return fmt.Sprintf("<%s%s>", tagType, cleanAttrs)
 	})
 
-	if outputPath == "" {
-		outputPath = svgPath
-	}
-
-	if err := os.WriteFile(outputPath, []byte(content), 0644); err != nil {
+	if err := os.WriteFile(targetOut, []byte(content), 0644); err != nil {
 		return nil, fmt.Errorf("failed to write updated svg: %w", err)
 	}
 
 	return &TagResult{
-		OutputPath:    outputPath,
+		OutputPath:    targetOut,
 		ModifiedCount: modifiedCount,
 		AppliedTags:   applied,
 	}, nil
@@ -224,23 +264,24 @@ func ApplyDirectives(svgPath string, tags []ElementTag, outputPath string) (*Tag
 // AutoRig scans an SVG for anatomical keywords, automatically structures flat Vectorcraft/Illustrator
 // paths into a nested <g> hierarchy when needed, and applies verified IAMS directives in one pass.
 func AutoRig(svgPath string, outputPath string, opts AutoRigOptions) (*AutoRigResult, error) {
-	data, err := os.ReadFile(svgPath)
+	data, resolvedPath, isBuiltin, err := readSVGSource(svgPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read svg file: %w", err)
+		return nil, err
+	}
+	targetOut, err := resolveWriteTarget(resolvedPath, outputPath, isBuiltin)
+	if err != nil {
+		return nil, err
 	}
 
 	content := ensureInkscapeNamespace(string(data))
-	if outputPath == "" {
-		outputPath = svgPath
-	}
 
 	// Check if this is a flat leaf SVG (e.g. from Vectorcraft/Illustrator where Head is a <path> rather than a parent <g>)
 	if structured, tags, ok := structureFlatSVG(content); ok {
-		if err := os.WriteFile(outputPath, []byte(structured), 0644); err != nil {
+		if err := os.WriteFile(targetOut, []byte(structured), 0644); err != nil {
 			return nil, fmt.Errorf("failed to write structured svg: %w", err)
 		}
 		return &AutoRigResult{
-			OutputPath:     outputPath,
+			OutputPath:     targetOut,
 			TaggedCount:    len(tags),
 			TaggedElements: tags,
 		}, nil
@@ -271,14 +312,19 @@ func AutoRig(svgPath string, outputPath string, opts AutoRigOptions) (*AutoRigRe
 	}
 
 	if len(tagsToApply) == 0 {
+		if targetOut != resolvedPath {
+			if err := os.WriteFile(targetOut, []byte(content), 0644); err != nil {
+				return nil, fmt.Errorf("failed to write svg copy: %w", err)
+			}
+		}
 		return &AutoRigResult{
-			OutputPath:     svgPath,
+			OutputPath:     targetOut,
 			TaggedCount:    0,
 			TaggedElements: nil,
 		}, nil
 	}
 
-	res, err := ApplyDirectives(svgPath, tagsToApply, outputPath)
+	res, err := ApplyDirectives(svgPath, tagsToApply, targetOut)
 	if err != nil {
 		return nil, err
 	}
@@ -435,6 +481,7 @@ func structureFlatSVG(content string) (string, []ElementTag, bool) {
 		whiskerRShapes       []string
 		mouthRestShapes      []string
 		mouthSmileShapes     []string
+		mouthFrownShapes     []string
 		mouthOpenShapes      []string
 		blushShapes          []string
 		otherShapes          []string
@@ -548,6 +595,9 @@ func structureFlatSVG(content string) (string, []ElementTag, bool) {
 
 		case strings.Contains(norm, "mouth_resting") || strings.Contains(norm, "mouth_neutral") || strings.Contains(norm, "mouth_closed") || strings.Contains(norm, "resting_mouth"):
 			mouthRestShapes = append(mouthRestShapes, cleanTag)
+
+		case strings.Contains(norm, "mouth_frown") || strings.Contains(norm, "frown"):
+			mouthFrownShapes = append(mouthFrownShapes, cleanTag)
 
 		case strings.Contains(norm, "mouth_smile") || strings.Contains(norm, "smile_tongue") || strings.Contains(norm, "smile"):
 			mouthSmileShapes = append(mouthSmileShapes, cleanTag)
@@ -722,10 +772,17 @@ func structureFlatSVG(content string) (string, []ElementTag, bool) {
 	if g := addGroup("        ", "Whisker_Right_Group", "[Sway {pivot: left; range: 7; stiffness: 0.30; damping: 0.85}]", whiskerRShapes); g != "" {
 		muzzleChildren = append(muzzleChildren, g)
 	}
-	if g := addGroup("        ", "Mouth_Resting_Group", "[Hide {when: isMouthOpen || isSmiling}]", mouthRestShapes); g != "" {
+	mouthRestDir := "[Hide {when: isMouthOpen || isSmiling}]"
+	if len(mouthFrownShapes) > 0 {
+		mouthRestDir = "[Hide {when: isMouthOpen || isSmiling || isFrowning}]"
+	}
+	if g := addGroup("        ", "Mouth_Resting_Group", mouthRestDir, mouthRestShapes); g != "" {
 		muzzleChildren = append(muzzleChildren, g)
 	}
 	if g := addGroup("        ", "Mouth_Smile_Group", "[Show {when: isSmiling && !isMouthOpen}] [Scale {y: smile; from: 0.90; to: 1.15; x: smile; fromx: 0.95; tox: 1.10; pivot: top}]", mouthSmileShapes); g != "" {
+		muzzleChildren = append(muzzleChildren, g)
+	}
+	if g := addGroup("        ", "Mouth_Frown_Group", "[Show {when: isFrowning && !isMouthOpen && !isSmiling}] [Scale {y: frown; from: 0.90; to: 1.12; pivot: top}]", mouthFrownShapes); g != "" {
 		muzzleChildren = append(muzzleChildren, g)
 	}
 	mouthOpenDir := "[Show {when: isMouthOpen}] [Scale {y: mouthOpen; from: 0.30; to: 1.15; x: mouthOpen; fromx: 0.85; tox: 1.10; pivot: top}]"
@@ -823,8 +880,13 @@ func extractExpressionNames(whenExpr string, set map[string]bool) {
 		"true": true, "false": true, "and": true, "or": true,
 		"blinkl": true, "blinkr": true, "isblinkl": true, "isblinkr": true, "isblinking": true,
 		"mouthopen": true, "ismouthopen": true,
-		"smile": true, "issmiling": true,
+		"smile": true, "mouthsmile": true, "issmiling": true,
+		"frown": true, "isfrowning": true,
+		"tongue": true, "istongueout": true,
+		"islaughing": true, "isshouting": true,
 		"speaking": true, "isspeaking": true,
+		"vowel": true, "pitch": true,
+		"headyaw": true, "headpitch": true, "headroll": true,
 		"eyex": true, "eyey": true, "eyelookx": true, "eyelooky": true,
 		"browup": true, "browinnerup": true, "browl": true, "browr": true,
 	}
@@ -845,9 +907,13 @@ type CleanSVGResult struct {
 
 // CleanSVGIDs normalizes mangled XML element IDs generated by vector software into clean base names.
 func CleanSVGIDs(svgPath string, outputPath string) (*CleanSVGResult, error) {
-	data, err := os.ReadFile(svgPath)
+	data, resolvedPath, isBuiltin, err := readSVGSource(svgPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read svg file: %w", err)
+		return nil, err
+	}
+	targetOut, err := resolveWriteTarget(resolvedPath, outputPath, isBuiltin)
+	if err != nil {
+		return nil, err
 	}
 
 	content := ensureInkscapeNamespace(string(data))
@@ -906,16 +972,12 @@ func CleanSVGIDs(svgPath string, outputPath string) (*CleanSVGResult, error) {
 		return fmt.Sprintf("<%s%s>", tagType, newAttrs)
 	})
 
-	if outputPath == "" {
-		outputPath = svgPath
-	}
-
-	if err := os.WriteFile(outputPath, []byte(content), 0644); err != nil {
+	if err := os.WriteFile(targetOut, []byte(content), 0644); err != nil {
 		return nil, fmt.Errorf("failed to write cleaned svg: %w", err)
 	}
 
 	return &CleanSVGResult{
-		OutputPath:   outputPath,
+		OutputPath:   targetOut,
 		CleanedCount: cleanedCount,
 		CleanedIDs:   cleanedIDs,
 	}, nil

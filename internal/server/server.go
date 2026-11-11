@@ -19,6 +19,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/mrpoundsign/appinstaller/pkg/updater"
 	"github.com/mrpoundsign/SVGTuber/internal/config"
+	"github.com/mrpoundsign/SVGTuber/internal/defaults"
 	"github.com/mrpoundsign/SVGTuber/internal/rig"
 	"github.com/mrpoundsign/SVGTuber/internal/svg"
 	"github.com/mrpoundsign/SVGTuber/internal/tracking"
@@ -258,6 +259,7 @@ func (s *Server) Addr() string {
 func (s *Server) handleAvatarSVG(w http.ResponseWriter, r *http.Request) {
 	s.rigMu.RLock()
 	currentPath := s.avatarPath
+	currentAvatar := s.currentAvatar
 	preprocessed := s.preprocessedAvatar
 	s.rigMu.RUnlock()
 
@@ -271,6 +273,13 @@ func (s *Server) handleAvatarSVG(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if builtinName, ok := defaults.ParseBuiltinKey(currentAvatar); ok {
+		if embData, embErr := defaults.ReadAvatar(builtinName); embErr == nil {
+			_, _ = w.Write(embData)
+			return
+		}
+	}
+
 	absPath, err := filepath.Abs(currentPath)
 	if err != nil {
 		http.Error(w, "Invalid avatar path", http.StatusBadRequest)
@@ -279,6 +288,10 @@ func (s *Server) handleAvatarSVG(w http.ResponseWriter, r *http.Request) {
 
 	f, err := os.Open(absPath)
 	if err != nil {
+		if embData, embErr := defaults.ReadAvatar(filepath.Base(currentPath)); embErr == nil {
+			_, _ = w.Write(embData)
+			return
+		}
 		http.Error(w, fmt.Sprintf("Failed to open avatar SVG: %v", err), http.StatusNotFound)
 		return
 	}
@@ -544,6 +557,22 @@ func (s *Server) handleAPICalibrate(w http.ResponseWriter, r *http.Request) {
 		s.engine.Calibrate()
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if s.configMgr != nil {
+		updatedSettings := s.configMgr.Get()
+		s.broadcastTracker(map[string]any{
+			"type":     "calibrated",
+			"settings": updatedSettings,
+		})
+		s.hub.BroadcastJSON(map[string]any{
+			"type":     "settings_update",
+			"settings": updatedSettings,
+		})
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status":   "calibrated",
+			"settings": updatedSettings,
+		})
+		return
+	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(`{"status":"calibrated"}`))
 }
@@ -613,7 +642,16 @@ func (s *Server) handleAPISettingsReset(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, fmt.Sprintf(`{"error":"failed to reset settings: %s"}`, err.Error()), http.StatusInternalServerError)
 		return
 	}
+	if s.engine != nil {
+		s.engine.ResetCalibration()
+	}
 
+	s.broadcastTracker(map[string]any{
+		"type":         "mode_update",
+		"mode":         NormalizeTrackingMode(defaults.Audio.Mode),
+		"streamerMode": defaults.StreamerMode,
+		"settings":     defaults,
+	})
 	s.hub.BroadcastJSON(map[string]any{
 		"type":     "settings_update",
 		"settings": defaults,
@@ -688,13 +726,26 @@ func (s *Server) SwitchAvatar(relPath string) error {
 	s.rigMu.RUnlock()
 
 	targetPath := filepath.Join(dir, cleanRel)
-	if _, err := os.Stat(targetPath); err != nil {
-		return fmt.Errorf("avatar file not found: %w", err)
+	if builtinName, ok := defaults.ParseBuiltinKey(cleanSlash); ok {
+		if _, err := defaults.ReadAvatar(builtinName); err != nil {
+			return fmt.Errorf("built-in avatar not found: %w", err)
+		}
+		cleanSlash = defaults.BuiltinKey(builtinName)
+		targetPath = filepath.Join(dir, cleanSlash)
+	} else if _, err := os.Stat(targetPath); err != nil {
+		if strings.Contains(cleanSlash, "/") {
+			return fmt.Errorf("avatar file not found: %w", err)
+		}
+		if _, embErr := defaults.ReadAvatar(cleanSlash); embErr != nil {
+			return fmt.Errorf("avatar file not found: %w", err)
+		}
+		cleanSlash = defaults.BuiltinKey(cleanSlash)
+		targetPath = filepath.Join(dir, cleanSlash)
 	}
 
 	s.rigMu.Lock()
 	s.avatarPath = targetPath
-	s.currentAvatar = filepath.ToSlash(cleanRel)
+	s.currentAvatar = cleanSlash
 	fw := s.avatarWatcher
 	s.rigMu.Unlock()
 
@@ -725,16 +776,43 @@ func (s *Server) SwitchAvatar(relPath string) error {
 	return nil
 }
 
-// ReloadRig re-reads the avatar SVG from disk, parses its rig directives, and broadcasts an update.
+// ReloadRig re-reads the avatar SVG from disk (or embedded defaults), parses its rig directives, and broadcasts an update.
 func (s *Server) ReloadRig() (*rig.RigDefinition, error) {
-	absPath, err := filepath.Abs(s.avatarPath)
-	if err != nil {
-		return nil, fmt.Errorf("resolving avatar path: %w", err)
-	}
+	s.rigMu.RLock()
+	avatarPath := s.avatarPath
+	currentAvatar := s.currentAvatar
+	s.rigMu.RUnlock()
 
-	data, err := os.ReadFile(absPath)
-	if err != nil {
-		return nil, fmt.Errorf("reading avatar file: %w", err)
+	var data []byte
+	var err error
+	if builtinName, ok := defaults.ParseBuiltinKey(currentAvatar); ok {
+		data, err = defaults.ReadAvatar(builtinName)
+		if err != nil {
+			return nil, fmt.Errorf("reading built-in avatar %q: %w", builtinName, err)
+		}
+	} else if builtinName, ok := defaults.ParseBuiltinKey(avatarPath); ok {
+		data, err = defaults.ReadAvatar(builtinName)
+		if err != nil {
+			return nil, fmt.Errorf("reading built-in avatar %q: %w", builtinName, err)
+		}
+	} else {
+		absPath, absErr := filepath.Abs(avatarPath)
+		if absErr != nil {
+			return nil, fmt.Errorf("resolving avatar path: %w", absErr)
+		}
+		data, err = os.ReadFile(absPath)
+		if err != nil {
+			if embData, embErr := defaults.ReadAvatar(filepath.Base(currentAvatar)); embErr == nil {
+				data = embData
+				err = nil
+			} else if embData, embErr := defaults.ReadAvatar(filepath.Base(absPath)); embErr == nil {
+				data = embData
+				err = nil
+			}
+		}
+		if err != nil {
+			return nil, fmt.Errorf("reading avatar file: %w", err)
+		}
 	}
 
 	preprocessed, err := svg.PreprocessSVG(data)
@@ -814,6 +892,14 @@ func (s *Server) handleAPIAvatarReload(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// AvatarOption represents a selectable avatar entry in the Studio pulldown,
+// distinguishing user on-disk SVGs from embedded "(default)" SVGs even when filenames match.
+type AvatarOption struct {
+	Value   string `json:"value"`
+	Label   string `json:"label"`
+	Builtin bool   `json:"builtin"`
+}
+
 func (s *Server) handleAPIAvatars(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	s.rigMu.RLock()
@@ -822,15 +908,40 @@ func (s *Server) handleAPIAvatars(w http.ResponseWriter, r *http.Request) {
 	s.rigMu.RUnlock()
 
 	avatars, err := config.ScanAvatarDir(dir)
-	if err != nil {
+	if err != nil && !os.IsNotExist(err) {
 		http.Error(w, fmt.Sprintf(`{"error":"failed to scan avatar directory: %v"}`, err), http.StatusInternalServerError)
 		return
 	}
+	if avatars == nil {
+		avatars = []string{}
+	}
+
+	embNames, _ := defaults.ListAvatars()
+	builtinAvatars := make([]string, 0, len(embNames))
+	options := make([]AvatarOption, 0, len(avatars)+len(embNames))
+	for _, av := range avatars {
+		options = append(options, AvatarOption{
+			Value:   av,
+			Label:   av,
+			Builtin: false,
+		})
+	}
+	for _, name := range embNames {
+		key := defaults.BuiltinKey(name)
+		builtinAvatars = append(builtinAvatars, key)
+		options = append(options, AvatarOption{
+			Value:   key,
+			Label:   defaults.FormatDisplayLabel(key),
+			Builtin: true,
+		})
+	}
 
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"avatarDir":     dir,
-		"currentAvatar": current,
-		"avatars":       avatars,
+		"avatarDir":      dir,
+		"currentAvatar":  current,
+		"avatars":        avatars,
+		"builtinAvatars": builtinAvatars,
+		"options":        options,
 	})
 }
 
@@ -1063,26 +1174,42 @@ func (s *Server) handleAccessoryFile(w http.ResponseWriter, r *http.Request) {
 	accDir := s.accessoriesDir
 	s.rigMu.RUnlock()
 
-	fullPath := filepath.Join(accDir, filepath.FromSlash(cleanRel))
-	f, err := os.Open(fullPath)
-	if err != nil {
-		fallbackPath := filepath.Join("testdata", "accessories", filepath.FromSlash(cleanRel))
-		if fallbackF, fallbackErr := os.Open(fallbackPath); fallbackErr == nil {
-			f = fallbackF
-			err = nil
+	if builtinName, ok := defaults.ParseBuiltinKey(cleanRel); ok {
+		if embData, embErr := defaults.ReadAccessory(builtinName); embErr == nil {
+			w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+			w.Header().Set("Pragma", "no-cache")
+			w.Header().Set("Expires", "0")
+			_, _ = w.Write(embData)
+			return
 		}
-	}
-	if err != nil {
 		http.Error(w, "accessory not found", http.StatusNotFound)
 		return
 	}
-	defer func() { _ = f.Close() }()
 
-	w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
-	w.Header().Set("Pragma", "no-cache")
-	w.Header().Set("Expires", "0")
-	_, _ = io.Copy(w, f)
+	fullPath := filepath.Join(accDir, filepath.FromSlash(cleanRel))
+	if f, err := os.Open(fullPath); err == nil {
+		defer func() { _ = f.Close() }()
+		w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+		w.Header().Set("Pragma", "no-cache")
+		w.Header().Set("Expires", "0")
+		_, _ = io.Copy(w, f)
+		return
+	}
+
+	if !strings.Contains(filepath.ToSlash(cleanRel), "/") {
+		if embData, embErr := defaults.ReadAccessory(cleanRel); embErr == nil {
+			w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+			w.Header().Set("Pragma", "no-cache")
+			w.Header().Set("Expires", "0")
+			_, _ = w.Write(embData)
+			return
+		}
+	}
+
+	http.Error(w, "accessory not found", http.StatusNotFound)
 }
 
 func (s *Server) refreshAvailableExpressions(rigDef *rig.RigDefinition) []string {
@@ -1131,44 +1258,53 @@ func (s *Server) scanAccessoryFileExpressions() map[string][]string {
 	accDir := s.accessoriesDir
 	s.rigMu.RUnlock()
 
-	dirs := []string{}
-	if accDir != "" {
-		dirs = append(dirs, accDir)
-	}
-	dirs = append(dirs, filepath.Join("testdata", "accessories"))
-
 	seenFiles := make(map[string]bool)
-	for _, dir := range dirs {
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			continue
+	if accDir != "" {
+		if entries, err := os.ReadDir(accDir); err == nil {
+			for _, entry := range entries {
+				if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".svg") {
+					continue
+				}
+				fname := entry.Name()
+				seenFiles[fname] = true
+				data, err := os.ReadFile(filepath.Join(accDir, fname))
+				if err != nil {
+					continue
+				}
+				if accRig, err := rig.DefaultParser.Parse(data); err == nil {
+					if exprs := ExtractExpressionsFromRig(accRig); len(exprs) > 0 {
+						fileExprs[fname] = exprs
+					}
+				}
+			}
 		}
-		for _, entry := range entries {
-			if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".svg") {
-				continue
-			}
-			fname := entry.Name()
-			if seenFiles[fname] {
-				continue
-			}
-			seenFiles[fname] = true
+	}
 
-			path := filepath.Join(dir, fname)
-			data, err := os.ReadFile(path)
+	if embFiles, err := defaults.ListAccessories(); err == nil {
+		for _, fname := range embFiles {
+			data, err := defaults.ReadAccessory(fname)
 			if err != nil {
 				continue
 			}
-			accRig, err := rig.DefaultParser.Parse(data)
-			if err != nil {
-				continue
-			}
-			exprs := ExtractExpressionsFromRig(accRig)
-			if len(exprs) > 0 {
-				fileExprs[fname] = exprs
+			if accRig, err := rig.DefaultParser.Parse(data); err == nil {
+				if exprs := ExtractExpressionsFromRig(accRig); len(exprs) > 0 {
+					fileExprs[defaults.BuiltinKey(fname)] = exprs
+					if !seenFiles[fname] {
+						fileExprs[fname] = exprs
+					}
+				}
 			}
 		}
 	}
 	return fileExprs
+}
+
+// AccessoryOption represents a selectable accessory chip in Studio,
+// distinguishing user on-disk SVGs from embedded "(default)" SVGs.
+type AccessoryOption struct {
+	File    string `json:"file"`
+	Label   string `json:"label"`
+	Builtin bool   `json:"builtin"`
 }
 
 func (s *Server) handleAPIAccessories(w http.ResponseWriter, r *http.Request) {
@@ -1181,11 +1317,28 @@ func (s *Server) handleAPIAccessories(w http.ResponseWriter, r *http.Request) {
 		targetAvatar = currentAvatar
 	}
 
-	availableFiles, _ := config.ScanAccessoryDir(accDir)
-	if len(availableFiles) == 0 {
-		if fallbackFiles, err := config.ScanAccessoryDir(filepath.Join("testdata", "accessories")); err == nil && len(fallbackFiles) > 0 {
-			availableFiles = fallbackFiles
-		}
+	diskFiles, _ := config.ScanAccessoryDir(accDir)
+	availableFiles := diskFiles
+	embFiles, _ := defaults.ListAccessories()
+	if len(availableFiles) == 0 && len(embFiles) > 0 {
+		availableFiles = embFiles
+	}
+
+	accOptions := make([]AccessoryOption, 0, len(diskFiles)+len(embFiles))
+	for _, f := range diskFiles {
+		accOptions = append(accOptions, AccessoryOption{
+			File:    f,
+			Label:   f,
+			Builtin: false,
+		})
+	}
+	for _, name := range embFiles {
+		key := defaults.BuiltinKey(name)
+		accOptions = append(accOptions, AccessoryOption{
+			File:    key,
+			Label:   defaults.FormatDisplayLabel(key),
+			Builtin: true,
+		})
 	}
 
 	var configured []config.AccessoryConfig
@@ -1198,6 +1351,7 @@ func (s *Server) handleAPIAccessories(w http.ResponseWriter, r *http.Request) {
 		"currentAvatar":   currentAvatar,
 		"targetAvatar":    targetAvatar,
 		"availableFiles":  availableFiles,
+		"options":         accOptions,
 		"fileExpressions": s.scanAccessoryFileExpressions(),
 		"accessories":     configured,
 	})

@@ -4,8 +4,11 @@ import (
 	"bufio"
 	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -434,5 +437,104 @@ func TestAllAvatarsValidateZeroIssues(t *testing.T) {
 		if !rep.IsValid || len(rep.Issues) > 0 {
 			t.Errorf("expected %s to have 0 validation issues, got: %+v", name, rep.Issues)
 		}
+	}
+}
+
+func TestEmbeddedDefaultsMCPTools(t *testing.T) {
+	// 1. Validate & inspect flagship @default~avatar.svg directly from memory
+	rep, err := ValidateSVGRig("@default~avatar.svg")
+	if err != nil {
+		t.Fatalf("ValidateSVGRig(@default~avatar.svg): %v", err)
+	}
+	if !rep.IsValid || len(rep.Issues) > 0 {
+		t.Fatalf("expected 0 validation issues on @default~avatar.svg, got: %+v", rep.Issues)
+	}
+
+	insp, err := InspectRig("avatar.svg (default)")
+	if err != nil {
+		t.Fatalf("InspectRig(avatar.svg (default)): %v", err)
+	}
+	if insp.RiggedCount < 25 {
+		t.Errorf("expected >= 25 rigged groups on flagship avatar, got %d", insp.RiggedCount)
+	}
+	if slices.Contains(insp.Expressions, "isFrowning") {
+		t.Errorf("isFrowning is a built-in tracking state and should not appear as a custom hotkey expression: %v", insp.Expressions)
+	}
+	if !slices.Contains(insp.Expressions, "isBlush") || !slices.Contains(insp.Expressions, "isSparkle") {
+		t.Errorf("expected custom expressions isBlush and isSparkle, got %v", insp.Expressions)
+	}
+
+	// 2. Generate 2.5D Studio Widget directly from @default~avatar.svg
+	widgetOut := filepath.Join(t.TempDir(), "flagship_widget.html")
+	outPath, err := GenerateStudioWidget("@default~avatar.svg", "", widgetOut)
+	if err != nil {
+		t.Fatalf("GenerateStudioWidget(@default~avatar.svg): %v", err)
+	}
+	widgetBytes, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatalf("read widget html: %v", err)
+	}
+	widgetHTML := string(widgetBytes)
+	if !strings.Contains(widgetHTML, "compute25DPerspective") || !strings.Contains(widgetHTML, "slider-frown") {
+		t.Errorf("expected generated widget to include 2.5D perspective and frown slider")
+	}
+
+	// 3. Reject in-place mutation of @default~avatar.svg without output_path, allow fork with output_path
+	if _, err := ApplyDirectives("@default~avatar.svg", []ElementTag{{ID: "Head_Group", Directive: "[Follow {yaw: 18; pitch: 12; roll: 8; pivot: center}]"}}, ""); err == nil {
+		t.Errorf("expected error modifying @default~avatar.svg without output_path")
+	}
+	forkedOut := filepath.Join(t.TempDir(), "forked_avatar.svg")
+	if _, err := ApplyDirectives("@default~avatar.svg", []ElementTag{{ID: "Head_Group", Directive: "[Follow {yaw: 18; pitch: 12; roll: 8; pivot: center}]"}}, forkedOut); err != nil {
+		t.Fatalf("expected fork to output_path to succeed, got: %v", err)
+	}
+}
+
+func TestChainValidationAndMouthFrownAutoRig(t *testing.T) {
+	// Broken Chain parent reference warns cleanly
+	brokenChainSVG := `<svg viewBox="0 0 800 800">
+  <g id="Head_Group" data-name="Head_Group [Follow {yaw: 15; pivot: center}]">
+    <path id="Hair_Tip" data-name="Hair_Tip [Chain {parent: #NonExistent_Parent; pivot: top}]" d="M 400 200 L 410 260"/>
+  </g>
+</svg>`
+	brokenPath := filepath.Join(t.TempDir(), "broken_chain.svg")
+	if err := os.WriteFile(brokenPath, []byte(brokenChainSVG), 0o644); err != nil {
+		t.Fatalf("write broken chain svg: %v", err)
+	}
+	rep, err := ValidateSVGRig(brokenPath)
+	if err != nil {
+		t.Fatalf("ValidateSVGRig: %v", err)
+	}
+	foundChainWarn := false
+	for _, iss := range rep.Issues {
+		if strings.Contains(iss.Title, "NonExistent_Parent") {
+			foundChainWarn = true
+		}
+	}
+	if !foundChainWarn {
+		t.Errorf("expected warning for missing Chain parent #NonExistent_Parent, got %+v", rep.Issues)
+	}
+
+	// Mouth_Frown resolves to isFrowning rather than Mouth_Open
+	dir, _ := ResolveDirectiveForPart("Mouth_Frown", nil)
+	if !strings.Contains(dir, "isFrowning") {
+		t.Errorf("expected Mouth_Frown directive to use isFrowning, got %q", dir)
+	}
+}
+
+func TestControlRigEndpoint(t *testing.T) {
+	var hitPath, hitName, hitActive string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hitPath = r.URL.Path
+		hitName = r.URL.Query().Get("name")
+		hitActive = r.URL.Query().Get("active")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer ts.Close()
+
+	if _, err := ControlRig(ts.URL, "blush", true); err != nil {
+		t.Fatalf("ControlRig failed: %v", err)
+	}
+	if hitPath != "/api/expressions/set" || hitName != "blush" || hitActive != "true" {
+		t.Errorf("ControlRig hit (%s, name=%s, active=%s), want (/api/expressions/set, blush, true)", hitPath, hitName, hitActive)
 	}
 }

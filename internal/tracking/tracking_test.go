@@ -1125,4 +1125,96 @@ func TestEngine_RestingFrownCalibrationAndCustomThreshold(t *testing.T) {
 	}
 }
 
+func TestEngine_PoseSmoothingReducesRestingJitter(t *testing.T) {
+	measureVariance := func(smoothing float64) (float64, float64) {
+		tmpCfg := filepath.Join(t.TempDir(), "cfg.json")
+		cfgMgr, err := config.NewManager(tmpCfg)
+		if err != nil {
+			t.Fatalf("NewManager failed: %v", err)
+		}
+		s := cfgMgr.Get()
+		s.Tracking.PoseSmoothing = smoothing
+		s.Tracking.AutoTilt = false
+		_ = cfgMgr.Update(s)
+
+		eng := NewEngine(cfgMgr)
+		rng := rand.New(rand.NewSource(99))
+		var sqSum, lastSmooth float64
+		const steps = 80
+		for i := range steps {
+			noise := (rng.Float64() - 0.5) * 1.6
+			out := eng.Process(FaceFrame{
+				Timestamp: float64(1000 + i*33),
+				Present:   true,
+				Yaw:       noise,
+			})
+			sqSum += out.HeadYaw * out.HeadYaw
+			lastSmooth = out.PoseSmoothing
+		}
+		return sqSum / steps, lastSmooth
+	}
+
+	varRawish, sLow := measureVariance(0.4)
+	varSmooth, sHigh := measureVariance(2.5)
+
+	if sLow != 0.4 || sHigh != 2.5 {
+		t.Errorf("Expected PoseSmoothing propagated to ParamFrame (0.4, 2.5), got (%v, %v)", sLow, sHigh)
+	}
+	if varSmooth >= varRawish*0.65 {
+		t.Errorf("Expected higher PoseSmoothing variance (%f) to be substantially lower than low smoothing (%f)", varSmooth, varRawish)
+	}
+}
+
+func TestEngine_ResetCalibrationViaConfigManager(t *testing.T) {
+	tmpCfg := filepath.Join(t.TempDir(), "cfg.json")
+	cfgMgr, err := config.NewManager(tmpCfg)
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+	s := cfgMgr.Get()
+	s.Tracking.AutoTilt = false
+	_ = cfgMgr.Update(s)
+
+	eng := NewEngine(cfgMgr)
+	_ = eng.Process(FaceFrame{
+		Timestamp: 1000,
+		Present:   true,
+		Yaw:       15.0,
+		Blendshapes: map[string]float64{
+			"eyeBlinkLeft":  0.22,
+			"eyeBlinkRight": 0.22,
+		},
+	})
+	eng.Calibrate()
+
+	// Immediately after calibration, Yaw=15.0 should map near 0
+	calOut := eng.Process(FaceFrame{
+		Timestamp: 1033,
+		Present:   true,
+		Yaw:       15.0,
+	})
+	if math.Abs(calOut.HeadYaw) > 1.5 {
+		t.Fatalf("Expected HeadYaw near 0 when calibrated at 15°, got %v", calOut.HeadYaw)
+	}
+
+	// Reset config manager without explicitly calling eng.ResetCalibration()
+	if _, err := cfgMgr.Reset(); err != nil {
+		t.Fatalf("cfgMgr.Reset failed: %v", err)
+	}
+
+	// Feed Yaw=15.0 for several frames so filter converges; should no longer subtract stale 15° offset
+	var uncalOut ParamFrame
+	for i := 1; i <= 15; i++ {
+		uncalOut = eng.Process(FaceFrame{
+			Timestamp: float64(1100 + i*33),
+			Present:   true,
+			Yaw:       15.0,
+		})
+	}
+	if uncalOut.HeadYaw < 10.0 {
+		t.Fatalf("Expected HeadYaw to return toward +15° after config reset cleared calibration, got %v", uncalOut.HeadYaw)
+	}
+}
+
+
 

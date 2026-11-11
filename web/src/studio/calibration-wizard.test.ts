@@ -5,11 +5,14 @@ import {
   analyzeBeepBlinkStep,
   analyzeHeadTurnStep,
   analyzeVoiceAndSmileStep,
+  mergeGuidedCalibrationIntoSettings,
+  formatCalibrationProfileBadge,
   evaluateCalibrationSubstepActivity,
   fuseBlinkScoreClient,
   remapBlinkClient,
   type CalibrationSample,
 } from "./calibration-wizard.ts";
+import { createDefaultSettings } from "./settings.ts";
 
 function makeSample(overrides: Partial<CalibrationSample> = {}): CalibrationSample {
   return {
@@ -273,5 +276,133 @@ describe("Guided Calibration Wizard Analyzers", () => {
     const res = analyzeNeutralStep(samples);
     // p90 of raw frown (~0.22) + margin should sit safely above the median sample (0.176)
     assert.ok(res.neutralFrown >= 0.24 && res.neutralFrown <= 0.32);
+  });
+
+  test("analyzeBeepBlinkStep adapts blink thresholds below 0.45 for compressed glasses span without cross-talk", () => {
+    const beepTimestamps = [1000, 2200];
+    const samples: CalibrationSample[] = [
+      makeSample({ timestamp: 500, blendshapes: { eyeBlinkLeft: 0.24, eyeBlinkRight: 0.20 } }),
+      makeSample({ timestamp: 800, blendshapes: { eyeBlinkLeft: 0.24, eyeBlinkRight: 0.20 } }),
+      // Left eye compressed by lens glare (span 0.16), Right eye cleaner (span 0.36)
+      makeSample({ timestamp: 1250, blendshapes: { eyeBlinkLeft: 0.40, eyeBlinkRight: 0.56 } }),
+      makeSample({ timestamp: 1700, blendshapes: { eyeBlinkLeft: 0.24, eyeBlinkRight: 0.20 } }),
+      makeSample({ timestamp: 2450, blendshapes: { eyeBlinkLeft: 0.40, eyeBlinkRight: 0.56 } }),
+    ];
+
+    const res = analyzeBeepBlinkStep(samples, beepTimestamps, 0.24, 0.20);
+    assert.equal(res.hasFaceSamples, true);
+    assert.ok(res.blinkThresholdL < 0.42 && res.blinkThresholdL >= 0.30);
+    assert.ok(res.blinkThresholdR < 0.45 && res.blinkThresholdR >= 0.36);
+    // Asymmetric glare-compressed left eye gets a slightly softer threshold than the wider right eye
+    assert.ok(res.blinkThresholdL < res.blinkThresholdR);
+  });
+
+  test("mergeGuidedCalibrationIntoSettings preserves user settings on skipped/silent steps and updates active ones", () => {
+    const base = createDefaultSettings();
+    base.tracking.blinkThreshold = 0.53;
+    base.tracking.blinkThresholdL = 0.53;
+    base.tracking.blinkThresholdR = 0.51;
+    base.audio.noiseGate = 0.065;
+    base.audio.micGain = 2.4;
+
+    // Case 1: Camera active, Microphone OFF (all audioVolume === 0)
+    const neutralSilent = analyzeNeutralStep([
+      makeSample({ yaw: 4.5, pitch: -3.2, blendshapes: { eyeBlinkLeft: 0.18, eyeBlinkRight: 0.16 }, audioVolume: 0 }),
+      makeSample({ yaw: 4.5, pitch: -3.2, blendshapes: { eyeBlinkLeft: 0.18, eyeBlinkRight: 0.16 }, audioVolume: 0 }),
+    ]);
+    assert.equal(neutralSilent.hasFaceSamples, true);
+    assert.equal(neutralSilent.hasAudioSamples, false);
+
+    const blinkActive = analyzeBeepBlinkStep(
+      [
+        makeSample({ timestamp: 500, blendshapes: { eyeBlinkLeft: 0.18, eyeBlinkRight: 0.16 }, audioVolume: 0 }),
+        makeSample({ timestamp: 1250, blendshapes: { eyeBlinkLeft: 0.44, eyeBlinkRight: 0.52 }, audioVolume: 0 }),
+      ],
+      [1000],
+      neutralSilent.blinkOpenL,
+      neutralSilent.blinkOpenR
+    );
+    const turnSkipped = analyzeHeadTurnStep([], 4.5, -3.2, 0.18, 0.16, 0.44, 0.52);
+    const voiceSilent = analyzeVoiceAndSmileStep(
+      [makeSample({ blendshapes: { mouthSmileLeft: 0.55, mouthSmileRight: 0.55, jawOpen: 0.32 }, audioVolume: 0 })],
+      0.02,
+      0.02,
+      neutralSilent.noiseGate
+    );
+
+    const merged = mergeGuidedCalibrationIntoSettings(
+      base,
+      neutralSilent,
+      blinkActive,
+      turnSkipped,
+      voiceSilent
+    );
+    assert.equal(merged.calibratedFace, true);
+    assert.equal(merged.calibratedAudio, false);
+    assert.equal(merged.profile.calibrated, true);
+    assert.equal(merged.profile.neutralYaw, 4.5);
+    // Eye thresholds updated from active camera blink step
+    assert.notEqual(merged.settings.tracking.blinkThresholdL, 0.53);
+    // Audio settings preserved untouched because mic was off
+    assert.equal(merged.settings.audio.noiseGate, 0.065);
+    assert.equal(merged.settings.audio.micGain, 2.4);
+
+    // Case 2: Completely empty run (neither camera nor mic active) preserves all user settings
+    const emptyMerged = mergeGuidedCalibrationIntoSettings(
+      base,
+      analyzeNeutralStep([]),
+      analyzeBeepBlinkStep([], [], 0, 0),
+      analyzeHeadTurnStep([], 0, 0, 0, 0, 1, 1),
+      analyzeVoiceAndSmileStep([], 0, 0, 0.04)
+    );
+    assert.equal(emptyMerged.calibratedFace, false);
+    assert.equal(emptyMerged.calibratedAudio, false);
+    assert.equal(emptyMerged.settings.tracking.blinkThresholdL, 0.53);
+    assert.equal(emptyMerged.settings.tracking.blinkThresholdR, 0.51);
+    assert.equal(emptyMerged.settings.audio.noiseGate, 0.065);
+    assert.equal(emptyMerged.settings.audio.micGain, 2.4);
+  });
+
+  test("formatCalibrationProfileBadge formats uncalibrated vs calibrated profile status", () => {
+    const uncal = formatCalibrationProfileBadge(undefined);
+    assert.equal(uncal.calibrated, false);
+    assert.match(uncal.text, /Uncalibrated/);
+
+    const cal = formatCalibrationProfileBadge({
+      calibrated: true,
+      neutralYaw: -4.2,
+      neutralPitch: 6.5,
+      neutralRoll: 0,
+      neutralX: 0,
+      neutralY: 0,
+      neutralZ: 0,
+      neutralEyeX: 0,
+      neutralEyeY: 0,
+      neutralSmile: 0,
+      neutralMouth: 0,
+      neutralBrowL: 0,
+      neutralBrowR: 0,
+      neutralPucker: 0,
+      neutralFrown: 0,
+      neutralCheekPuff: 0,
+      neutralNoseSneer: 0,
+      neutralJawX: 0,
+      neutralSquintL: 0,
+      neutralSquintR: 0,
+      neutralPitchHz: 150,
+      vowelFormants: { A: [750, 1200] },
+      blinkOpenL: 0.22,
+      blinkOpenR: 0.18,
+      blinkClosedL: 0.46,
+      blinkClosedR: 0.58,
+      glareAssist: true,
+      smileWeightL: 0.5,
+      smileWeightR: 0.5,
+    });
+    assert.equal(cal.calibrated, true);
+    assert.match(cal.text, /L 22%→46%/);
+    assert.match(cal.text, /R 18%→58%/);
+    assert.match(cal.text, /Glare Assist/);
+    assert.match(cal.text, /1 Vowels/);
   });
 });

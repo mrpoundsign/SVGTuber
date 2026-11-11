@@ -3,6 +3,7 @@
  */
 
 import type { CalibrationProfile } from "../shared/types.ts";
+import type { SettingsPayload } from "./settings.ts";
 
 export interface CalibrationSample {
   timestamp: number;
@@ -32,6 +33,7 @@ export interface NeutralStepResult {
   neutralEyeY: number;
   neutralSmile: number;
   neutralMouth: number;
+  neutralMouthJitter?: number;
   neutralBrowL: number;
   neutralBrowR: number;
   neutralPucker: number;
@@ -44,6 +46,8 @@ export interface NeutralStepResult {
   blinkOpenL: number;
   blinkOpenR: number;
   noiseGate: number;
+  hasFaceSamples?: boolean;
+  hasAudioSamples?: boolean;
 }
 
 export interface BlinkStepResult {
@@ -52,6 +56,7 @@ export interface BlinkStepResult {
   glareAssist: boolean;
   blinkThresholdL: number;
   blinkThresholdR: number;
+  hasFaceSamples?: boolean;
 }
 
 export interface HeadTurnStepResult {
@@ -59,6 +64,7 @@ export interface HeadTurnStepResult {
   yawMultiplier: number;
   pitchMultiplier: number;
   earlyOcclusionDetected: boolean;
+  hasFaceSamples?: boolean;
 }
 
 export interface VoiceSmileStepResult {
@@ -66,11 +72,14 @@ export interface VoiceSmileStepResult {
   smileWeightR: number;
   smileThreshold: number;
   mouthGain: number;
+  mouthThreshold?: number;
   micGain: number;
   neutralPitchHz?: number;
   vowelFormants?: Record<string, number[]>;
   smileBlinkIntrusionL?: number;
   smileBlinkIntrusionR?: number;
+  hasFaceSamples?: boolean;
+  hasAudioSamples?: boolean;
 }
 
 export function clamp(val: number, min: number, max: number): number {
@@ -196,11 +205,15 @@ export function extractRawFrownClient(
 export function analyzeNeutralStep(samples: CalibrationSample[]): NeutralStepResult {
   const faceSamples = samples.filter((s) => s.present);
   const audioVolumes = samples.map((s) => s.audioVolume || 0).filter((v) => v >= 0);
+  const hasFaceSamples = faceSamples.length > 0;
+  const hasAudioSamples = audioVolumes.some((v) => v > 0.0005);
 
-  const p95Noise = audioVolumes.length > 0 ? percentile(audioVolumes, 0.95) : 0.025;
-  const noiseGate = Number(clamp(Math.max(0.02, p95Noise * 1.45), 0.02, 0.25).toFixed(3));
+  const p95Noise = hasAudioSamples ? percentile(audioVolumes, 0.95) : 0.025;
+  const noiseGate = hasAudioSamples
+    ? Number(clamp(Math.max(0.02, p95Noise * 1.45), 0.02, 0.25).toFixed(3))
+    : 0.04;
 
-  if (faceSamples.length === 0) {
+  if (!hasFaceSamples) {
     return {
       neutralYaw: 0,
       neutralPitch: 0,
@@ -212,6 +225,7 @@ export function analyzeNeutralStep(samples: CalibrationSample[]): NeutralStepRes
       neutralEyeY: 0,
       neutralSmile: 0,
       neutralMouth: 0,
+      neutralMouthJitter: 0,
       neutralBrowL: 0,
       neutralBrowR: 0,
       neutralPucker: 0,
@@ -224,6 +238,8 @@ export function analyzeNeutralStep(samples: CalibrationSample[]): NeutralStepRes
       blinkOpenL: 0,
       blinkOpenR: 0,
       noiseGate,
+      hasFaceSamples: false,
+      hasAudioSamples,
     };
   }
 
@@ -240,6 +256,11 @@ export function analyzeNeutralStep(samples: CalibrationSample[]): NeutralStepRes
 
   const gazes = faceSamples.map((s) => extractRawGazeSample(s.blendshapes));
   const brows = faceSamples.map((s) => extractRawBrowsSample(s.blendshapes));
+  const jawOpens = faceSamples.map((s) => s.blendshapes.jawOpen || 0);
+  const neutralMouth = Number(percentile(jawOpens, 0.3).toFixed(3));
+  const neutralMouthJitter = Number(
+    Math.max(0, percentile(jawOpens, 0.92) - neutralMouth).toFixed(3)
+  );
   const p90Frown = percentile(
     faceSamples.map((s) => extractRawFrownClient(s.blendshapes)),
     0.9
@@ -263,12 +284,8 @@ export function analyzeNeutralStep(samples: CalibrationSample[]): NeutralStepRes
         )
       ).toFixed(3)
     ),
-    neutralMouth: Number(
-      percentile(
-        faceSamples.map((s) => s.blendshapes.jawOpen || 0),
-        0.3
-      ).toFixed(3)
-    ),
+    neutralMouth,
+    neutralMouthJitter,
     neutralBrowL: Number(median(brows.map((b) => b.l)).toFixed(3)),
     neutralBrowR: Number(median(brows.map((b) => b.r)).toFixed(3)),
     neutralPucker: Number(
@@ -313,6 +330,8 @@ export function analyzeNeutralStep(samples: CalibrationSample[]): NeutralStepRes
     blinkOpenL,
     blinkOpenR,
     noiseGate,
+    hasFaceSamples: true,
+    hasAudioSamples,
   };
 }
 
@@ -334,6 +353,7 @@ export function analyzeBeepBlinkStep(
       glareAssist: false,
       blinkThresholdL: 0.45,
       blinkThresholdR: 0.45,
+      hasFaceSamples: false,
     };
   }
 
@@ -464,20 +484,48 @@ export function analyzeBeepBlinkStep(
     blinkClosedR = Number(clamp(openR + spanL * 0.85, openR + 0.15, 1.0).toFixed(3));
   }
 
-  let blinkThresholdL = 0.48;
-  let blinkThresholdR = 0.48;
+  const effSpanL = Math.max(0.08, blinkClosedL - openL);
+  const effSpanR = Math.max(0.08, blinkClosedR - openR);
+  const restingSamplesL = allFusedL.filter((v) => v < openL + effSpanL * 0.35);
+  const restingSamplesR = allFusedR.filter((v) => v < openR + effSpanR * 0.35);
+  const restFlutterL =
+    restingSamplesL.length > 0
+      ? clamp((percentile(restingSamplesL, 0.75) - openL) / effSpanL, 0, 0.25)
+      : 0;
+  const restFlutterR =
+    restingSamplesR.length > 0
+      ? clamp((percentile(restingSamplesR, 0.75) - openR) / effSpanR, 0, 0.25)
+      : 0;
+
+  const computeBaseThreshold = (effSpan: number, otherSpan: number, restFlutter: number): number => {
+    let base =
+      effSpan < 0.28
+        ? 0.32 + clamp((effSpan - 0.10) / 0.18, 0, 1) * 0.07 + restFlutter * 0.25
+        : 0.39 + clamp((effSpan - 0.28) / 0.50, 0, 1) * 0.05 + restFlutter * 0.25;
+    if (otherSpan >= 0.2 && effSpan < otherSpan * 0.78) {
+      base -= 0.03;
+    }
+    return base;
+  };
+
+  let rawThreshL = computeBaseThreshold(effSpanL, effSpanR, restFlutterL);
+  let rawThreshR = computeBaseThreshold(effSpanR, effSpanL, restFlutterR);
+
   if (crossTalkL.length > 0) {
     const remappedCrossL = remapBlinkClient(Math.max(...crossTalkL), openL, blinkClosedL);
-    blinkThresholdL = Number(
-      clamp(Math.max(0.45, (remappedCrossL + 0.85) / 2), 0.45, 0.72).toFixed(2)
-    );
+    if (remappedCrossL > 0.08) {
+      rawThreshL = Math.max(rawThreshL, remappedCrossL + 0.12, remappedCrossL * 0.65 + 0.26);
+    }
   }
   if (crossTalkR.length > 0) {
     const remappedCrossR = remapBlinkClient(Math.max(...crossTalkR), openR, blinkClosedR);
-    blinkThresholdR = Number(
-      clamp(Math.max(0.45, (remappedCrossR + 0.85) / 2), 0.45, 0.72).toFixed(2)
-    );
+    if (remappedCrossR > 0.08) {
+      rawThreshR = Math.max(rawThreshR, remappedCrossR + 0.12, remappedCrossR * 0.65 + 0.26);
+    }
   }
+
+  const blinkThresholdL = Number(clamp(rawThreshL, 0.30, 0.68).toFixed(2));
+  const blinkThresholdR = Number(clamp(rawThreshR, 0.30, 0.68).toFixed(2));
 
   return {
     blinkClosedL,
@@ -485,6 +533,7 @@ export function analyzeBeepBlinkStep(
     glareAssist,
     blinkThresholdL,
     blinkThresholdR,
+    hasFaceSamples: true,
   };
 }
 
@@ -507,6 +556,7 @@ export function analyzeHeadTurnStep(
       yawMultiplier: 1.0,
       pitchMultiplier: 1.0,
       earlyOcclusionDetected: false,
+      hasFaceSamples: false,
     };
   }
 
@@ -587,6 +637,7 @@ export function analyzeHeadTurnStep(
     yawMultiplier,
     pitchMultiplier,
     earlyOcclusionDetected,
+    hasFaceSamples: true,
   };
 }
 
@@ -597,19 +648,22 @@ export function analyzeVoiceAndSmileStep(
   samples: CalibrationSample[],
   neutralMouth: number,
   neutralSmile: number,
-  noiseGate: number
+  noiseGate: number,
+  neutralMouthJitter = 0
 ): VoiceSmileStepResult {
   const faceSamples = samples.filter((s) => s.present);
   const audioVolumes = samples.map((s) => s.audioVolume || 0);
+  const hasFaceSamples = faceSamples.length > 0;
 
   let smileWeightL = 0.5;
   let smileWeightR = 0.5;
   let smileThreshold = 0.5;
   let mouthGain = 1.4;
+  let mouthThreshold = 0.08;
   let smileBlinkIntrusionL = 0;
   let smileBlinkIntrusionR = 0;
 
-  if (faceSamples.length > 0) {
+  if (hasFaceSamples) {
     const p90SmileL = percentile(
       faceSamples.map(
         (s) =>
@@ -694,12 +748,16 @@ export function analyzeVoiceAndSmileStep(
     if (jawSpan >= 0.08) {
       mouthGain = Number(clamp(0.75 / jawSpan, 0.9, 2.8).toFixed(1));
     }
+    mouthThreshold = Number(
+      clamp(Math.max(0.05, neutralMouthJitter * mouthGain * 1.6 + 0.04), 0.04, 0.20).toFixed(2)
+    );
   }
 
   // Speaking volume auto-gain & natural voice fundamental pitch baseline
-  const activeSpeechVols = audioVolumes.filter((v) => v > noiseGate * 0.8);
+  const activeSpeechVols = audioVolumes.filter((v) => v > noiseGate * 0.8 && v > 0.005);
+  const hasAudioSamples = activeSpeechVols.length > 0;
   let micGain = 1.5;
-  if (activeSpeechVols.length > 0) {
+  if (hasAudioSamples) {
     const p85Vol = percentile(activeSpeechVols, 0.85);
     if (p85Vol > 0.015) {
       micGain = Number(clamp(0.65 / p85Vol, 0.5, 4.0).toFixed(1));
@@ -737,11 +795,14 @@ export function analyzeVoiceAndSmileStep(
     smileWeightR,
     smileThreshold,
     mouthGain,
+    mouthThreshold,
     micGain,
     neutralPitchHz,
     vowelFormants: Object.keys(vowelFormants).length > 0 ? vowelFormants : undefined,
     smileBlinkIntrusionL,
     smileBlinkIntrusionR,
+    hasFaceSamples,
+    hasAudioSamples,
   };
 }
 
@@ -783,6 +844,183 @@ export function buildCalibrationProfile(
     glareAssist: blink.glareAssist,
     smileWeightL: voiceSmile.smileWeightL,
     smileWeightR: voiceSmile.smileWeightR,
+  };
+}
+
+export interface MergedGuidedCalibrationResult {
+  settings: SettingsPayload;
+  profile: CalibrationProfile;
+  finalThreshL: number;
+  finalThreshR: number;
+  calibratedFace: boolean;
+  calibratedAudio: boolean;
+}
+
+/**
+ * Merges Guided Calibration step outputs into an existing SettingsPayload while preserving
+ * user settings for any step that had zero face/audio samples (e.g. skipped with Spacebar
+ * or run without a microphone/camera active).
+ */
+export function mergeGuidedCalibrationIntoSettings(
+  base: SettingsPayload,
+  neutral: NeutralStepResult,
+  blink: BlinkStepResult,
+  headTurn: HeadTurnStepResult,
+  voiceSmile: VoiceSmileStepResult
+): MergedGuidedCalibrationResult {
+  const existingCal = base.tracking.calibration;
+  const hasNeutralFace = neutral.hasFaceSamples !== false;
+  const hasBlinkFace = blink.hasFaceSamples !== false;
+  const hasTurnFace = headTurn.hasFaceSamples !== false;
+  const hasVoiceFace = voiceSmile.hasFaceSamples !== false;
+  const hasNeutralAudio = neutral.hasAudioSamples !== false;
+  const hasVoiceAudio = voiceSmile.hasAudioSamples !== false;
+
+  const calibratedFace = hasNeutralFace || hasBlinkFace || hasTurnFace || hasVoiceFace;
+  const calibratedAudio = hasNeutralAudio || hasVoiceAudio;
+
+  const baseProfile = buildCalibrationProfile(neutral, blink, voiceSmile);
+  const profile: CalibrationProfile = {
+    ...baseProfile,
+    calibrated: calibratedFace || calibratedAudio || Boolean(existingCal?.calibrated),
+    neutralYaw: hasNeutralFace ? baseProfile.neutralYaw : (existingCal?.neutralYaw ?? 0),
+    neutralPitch: hasNeutralFace ? baseProfile.neutralPitch : (existingCal?.neutralPitch ?? 0),
+    neutralRoll: hasNeutralFace ? baseProfile.neutralRoll : (existingCal?.neutralRoll ?? 0),
+    neutralX: hasNeutralFace ? baseProfile.neutralX : (existingCal?.neutralX ?? 0),
+    neutralY: hasNeutralFace ? baseProfile.neutralY : (existingCal?.neutralY ?? 0),
+    neutralZ: hasNeutralFace ? baseProfile.neutralZ : (existingCal?.neutralZ ?? 0),
+    neutralEyeX: hasNeutralFace ? baseProfile.neutralEyeX : (existingCal?.neutralEyeX ?? 0),
+    neutralEyeY: hasNeutralFace ? baseProfile.neutralEyeY : (existingCal?.neutralEyeY ?? 0),
+    neutralSmile: hasNeutralFace ? baseProfile.neutralSmile : (existingCal?.neutralSmile ?? 0),
+    neutralMouth: hasNeutralFace ? baseProfile.neutralMouth : (existingCal?.neutralMouth ?? 0),
+    neutralBrowL: hasNeutralFace ? baseProfile.neutralBrowL : (existingCal?.neutralBrowL ?? 0),
+    neutralBrowR: hasNeutralFace ? baseProfile.neutralBrowR : (existingCal?.neutralBrowR ?? 0),
+    neutralPucker: hasNeutralFace ? baseProfile.neutralPucker : (existingCal?.neutralPucker ?? 0),
+    neutralFrown: hasNeutralFace ? baseProfile.neutralFrown : (existingCal?.neutralFrown ?? 0),
+    neutralCheekPuff: hasNeutralFace ? baseProfile.neutralCheekPuff : (existingCal?.neutralCheekPuff ?? 0),
+    neutralNoseSneer: hasNeutralFace ? baseProfile.neutralNoseSneer : (existingCal?.neutralNoseSneer ?? 0),
+    neutralJawX: hasNeutralFace ? baseProfile.neutralJawX : (existingCal?.neutralJawX ?? 0),
+    neutralSquintL: hasNeutralFace ? baseProfile.neutralSquintL : (existingCal?.neutralSquintL ?? 0),
+    neutralSquintR: hasNeutralFace ? baseProfile.neutralSquintR : (existingCal?.neutralSquintR ?? 0),
+    blinkOpenL: hasNeutralFace ? baseProfile.blinkOpenL : (existingCal?.blinkOpenL ?? 0),
+    blinkOpenR: hasNeutralFace ? baseProfile.blinkOpenR : (existingCal?.blinkOpenR ?? 0),
+    blinkClosedL: hasBlinkFace ? baseProfile.blinkClosedL : (existingCal?.blinkClosedL ?? 1.0),
+    blinkClosedR: hasBlinkFace ? baseProfile.blinkClosedR : (existingCal?.blinkClosedR ?? 1.0),
+    glareAssist: hasBlinkFace ? baseProfile.glareAssist : Boolean(existingCal?.glareAssist),
+    smileWeightL: hasVoiceFace ? baseProfile.smileWeightL : (existingCal?.smileWeightL ?? 0.5),
+    smileWeightR: hasVoiceFace ? baseProfile.smileWeightR : (existingCal?.smileWeightR ?? 0.5),
+    neutralPitchHz: hasVoiceAudio ? baseProfile.neutralPitchHz : (existingCal?.neutralPitchHz ?? 165),
+    vowelFormants: hasVoiceAudio && baseProfile.vowelFormants ? baseProfile.vowelFormants : existingCal?.vowelFormants,
+  };
+
+  let finalThreshL = hasBlinkFace
+    ? blink.blinkThresholdL
+    : base.tracking.blinkThresholdL || base.tracking.blinkThreshold || 0.45;
+  let finalThreshR = hasBlinkFace
+    ? blink.blinkThresholdR
+    : base.tracking.blinkThresholdR || base.tracking.blinkThreshold || 0.45;
+
+  if (hasBlinkFace && hasVoiceFace) {
+    if (voiceSmile.smileBlinkIntrusionL && voiceSmile.smileBlinkIntrusionL > profile.blinkOpenL) {
+      const remappedIntrusionL = remapBlinkClient(
+        voiceSmile.smileBlinkIntrusionL,
+        profile.blinkOpenL,
+        profile.blinkClosedL
+      );
+      finalThreshL = Number(
+        Math.min(0.68, Math.max(finalThreshL, remappedIntrusionL + 0.1)).toFixed(2)
+      );
+    }
+    if (voiceSmile.smileBlinkIntrusionR && voiceSmile.smileBlinkIntrusionR > profile.blinkOpenR) {
+      const remappedIntrusionR = remapBlinkClient(
+        voiceSmile.smileBlinkIntrusionR,
+        profile.blinkOpenR,
+        profile.blinkClosedR
+      );
+      finalThreshR = Number(
+        Math.min(0.68, Math.max(finalThreshR, remappedIntrusionR + 0.1)).toFixed(2)
+      );
+    }
+  }
+
+  const nextTracking = {
+    ...base.tracking,
+    calibration: calibratedFace || calibratedAudio ? profile : (existingCal || profile),
+  };
+
+  if (hasBlinkFace) {
+    nextTracking.blinkThreshold = finalThreshL;
+    nextTracking.blinkThresholdL = finalThreshL;
+    nextTracking.blinkThresholdR = finalThreshR;
+    nextTracking.stabilizeBlink = true;
+  }
+  if (hasTurnFace) {
+    nextTracking.blinkMaxHeadYaw = headTurn.blinkMaxHeadYaw;
+    nextTracking.yawMultiplier = headTurn.yawMultiplier;
+    nextTracking.pitchMultiplier = headTurn.pitchMultiplier;
+  }
+  if (hasVoiceFace) {
+    nextTracking.smileThreshold = voiceSmile.smileThreshold;
+    nextTracking.mouthGain = voiceSmile.mouthGain;
+    if (voiceSmile.mouthThreshold !== undefined) {
+      nextTracking.mouthThreshold = voiceSmile.mouthThreshold;
+    }
+  }
+
+  const nextAudio = { ...base.audio };
+  if (hasNeutralAudio) {
+    nextAudio.noiseGate = neutral.noiseGate;
+  }
+  if (hasVoiceAudio) {
+    nextAudio.micGain = voiceSmile.micGain;
+  }
+
+  return {
+    settings: {
+      ...base,
+      tracking: nextTracking,
+      audio: nextAudio,
+    },
+    profile: nextTracking.calibration as CalibrationProfile,
+    finalThreshL,
+    finalThreshR,
+    calibratedFace,
+    calibratedAudio,
+  };
+}
+
+/**
+ * Formats a concise human-readable summary of the active CalibrationProfile for the Studio Tuning UI.
+ */
+export function formatCalibrationProfileBadge(
+  cal?: CalibrationProfile | null
+): { calibrated: boolean; text: string } {
+  const hasCustomEyeRange =
+    Boolean(cal) &&
+    ((cal!.blinkOpenL || 0) > 0.005 ||
+      (cal!.blinkOpenR || 0) > 0.005 ||
+      ((cal!.blinkClosedL ?? 1) > 0 && (cal!.blinkClosedL ?? 1) < 0.995) ||
+      ((cal!.blinkClosedR ?? 1) > 0 && (cal!.blinkClosedR ?? 1) < 0.995));
+  if (!cal || (!cal.calibrated && !hasCustomEyeRange)) {
+    return {
+      calibrated: false,
+      text: "Uncalibrated (raw 0%→100% eye range, 0° pose offset)",
+    };
+  }
+  const openL = Math.round((cal.blinkOpenL || 0) * 100);
+  const closedL = Math.round((cal.blinkClosedL || 1) * 100);
+  const openR = Math.round((cal.blinkOpenR || 0) * 100);
+  const closedR = Math.round((cal.blinkClosedR || 1) * 100);
+  const yawStr = `${(cal.neutralYaw || 0) >= 0 ? "+" : ""}${(cal.neutralYaw || 0).toFixed(1)}°`;
+  const pitchStr = `${(cal.neutralPitch || 0) >= 0 ? "+" : ""}${(cal.neutralPitch || 0).toFixed(1)}°`;
+  const extras: string[] = [];
+  if (cal.glareAssist) extras.push("Glare Assist");
+  const vowelCount = cal.vowelFormants ? Object.keys(cal.vowelFormants).length : 0;
+  if (vowelCount > 0) extras.push(`${vowelCount} Vowels`);
+  const suffix = extras.length > 0 ? ` · ${extras.join(" · ")}` : "";
+  return {
+    calibrated: true,
+    text: `Calibrated: Eyes L ${openL}%→${closedL}% · R ${openR}%→${closedR}% · Pose (${yawStr}, ${pitchStr})${suffix}`,
   };
 }
 

@@ -114,4 +114,31 @@ describe("Pose & Euler Angle Extraction", () => {
     assert.ok(est.yaw < -10);
     assert.ok(est.pitch > 10);
   });
+
+  test("extractEulerAngles normalizes scaled matrices and prevents ±180 deg profile PnP flips", () => {
+    // 30 deg Y-rotation scaled by 2.0x in basis columns
+    const rad = (30 * Math.PI) / 180;
+    const c = Math.cos(rad) * 2.0;
+    const s = Math.sin(rad) * 2.0;
+    const scaledYawMat = [
+      c, 0, -s, 0,
+      0, 2.0, 0, 0,
+      s, 0, c, 0,
+      0, 0, -45, 1,
+    ];
+    const normalPose = extractEulerAngles(scaledYawMat);
+    assert.ok(Math.abs(normalPose.yaw - 30) < 0.5, `Expected ~30 deg yaw on scaled matrix, got ${normalPose.yaw}`);
+    assert.equal(normalPose.pitch, 0);
+
+    // Simulated profile self-occlusion PnP flip where m22 and m11 momentarily invert negative
+    const flippedProfileMat = [
+      -0.2, 0.85, -0.48, 0,
+      -0.8, -0.35, -0.48, 0,
+      0.92, 0.10, -0.38, 0,
+      0, 0, -50, 1,
+    ];
+    const guarded = extractEulerAngles(flippedProfileMat);
+    assert.ok(guarded.yaw > 30 && guarded.yaw <= 62, `Expected bounded positive yaw without 155 deg flip, got ${guarded.yaw}`);
+    assert.ok(Math.abs(guarded.roll) <= 45, `Expected bounded roll without 180 deg flip, got ${guarded.roll}`);
+  });
 });

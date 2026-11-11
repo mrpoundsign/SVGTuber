@@ -4,6 +4,24 @@ All notable user-facing changes to **SVGTuber** are documented in this file.
 
 ---
 
+## [Unreleased]
+
+### 🎨 Embedded Default Avatars & Studio Creator Character
+- **Zero-Setup Embedded Starter Roster (`(default)`)**: Bundled 5 ready-to-stream default avatars (`avatar.svg`, `classic_avatar.svg`, `cow_avatar.svg`, `robot_avatar.svg`, `triangle_robot_avatar.svg`) and starter accessories directly inside the `svgtuber` binary (`@default~*`), clearly labeled with `(default)` in the Studio avatar selector alongside any custom or same-named workspace SVG files.
+- **New Flagship Studio Creator Avatar**: Redesigned the default `avatar.svg` with clean semi-stylized animated proportions, multi-stop shading, layered hair sway/chain physics, hoodie collar & resting headphones, and full expression layers (`blush`, `angry`, `sweat`, `sparkle`).
+- **Organic Spherical Eyelid & Lash Closure**: Organic avatars now smoothly wrap upper eyelashes, eyelid strokes, and creases around the eyeball across partial blinks and squints without shape-snapping, while mechanical/robot optical lenses remain crisp and round.
+
+### 🌊 Smooth Head Pose & Critically-Damped Spring Physics
+- **Flip-Free Head Turns & Ease-In/Out Pose Filtering**: Normalized MediaPipe PnP rotation matrices with profile clamp guards to prevent ±180° gimbal flips on wide head turns, paired with a 2nd-order critically-damped ease-in/out pose filter (`PoseSmoothing`) and 120 Hz client frame interpolation.
+- **Analytical Damped Secondary Springs**: Upgraded `[Sway]`, `[Physics]`, and `[Chain]` directives to frame-rate-independent analytical damped springs so hair, ears, cords, and accessories settle smoothly without bobblehead ringing.
+- **MCP Rigging & Preview Sync**: Updated `svgtuber -mcp` auto-rigging, validation, CLI flags, and `svgtuber_generate_studio_widget` to match the new spherical eye rig and physics pipeline.
+
+### 🛠️ Guided Setup Persistence & Adaptive Eye Calibration Fixes
+- **Confirmed Save & Cross-Tab Sync**: `🪄 Guided Setup` now awaits server confirmation (`⏳ Saving...`) with `keepalive` persistence before closing, syncs calibrated settings immediately across Studio tabs and OBS overlays, and preserves existing user settings for any skipped or mic/camera-inactive steps.
+- **Pop-Out Microphone & Adaptive Blink Thresholds**: Automatically activates and merges local microphone audio in the Guided Setup pop-out even when webcam frames stream from the main Studio tab, removes the hardcoded `0.45` blink-threshold floor so glasses/wink thresholds tune smoothly across `0.30`–`0.68` with `0.01` slider precision, fixes 4 automation/physics checkbox bindings, and adds a live **Calibrated Profile** status bar with one-click **Clear** under **👀 Eyes & Head**.
+
+---
+
 ## [v0.0.9] — 2026-11-06
 
 ### 🪄 Guided Fullscreen Setup & Glasses/Headset Calibration Wizard

@@ -140,7 +140,7 @@ func ControlRig(serverURL string, expression string, active bool) (string, error
 		serverURL = "http://localhost:7420"
 	}
 
-	endpoint := fmt.Sprintf("%s/api/trigger?expression=%s&active=%t",
+	endpoint := fmt.Sprintf("%s/api/expressions/set?name=%s&active=%t",
 		strings.TrimRight(serverURL, "/"),
 		url.QueryEscape(expression),
 		active,

@@ -1,0 +1,278 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="800" height="800" viewBox="0 0 800 800">
+  <defs>
+    <linearGradient id="linear-gradient-1" x1="400" y1="542" x2="400" y2="178" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#42261b"/>
+      <stop offset="1" stop-color="#26140e"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-2" x1="400" y1="548" x2="400" y2="434" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1e293b"/>
+      <stop offset="1" stop-color="#0f172a"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-3" x1="400" y1="542" x2="400" y2="450" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#d97706"/>
+      <stop offset="1" stop-color="#92400e"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-4" x1="400" y1="794" x2="400" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#263850"/>
+      <stop offset="0.65" stop-color="#172334"/>
+      <stop offset="1" stop-color="#0f172a"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-5" x1="400" y1="546.5" x2="400" y2="418" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#e8ae8a"/>
+      <stop offset="0.55" stop-color="#f4c4a4"/>
+      <stop offset="1" stop-color="#eab28f"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-6" x1="400" y1="794" x2="400" y2="528" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#314968"/>
+      <stop offset="1" stop-color="#1e2f45"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-7" x1="223" y1="794" x2="223" y2="556" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#22334a"/>
+      <stop offset="1" stop-color="#131e2e"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-8" x1="577" y1="794" x2="577" y2="556" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#22334a"/>
+      <stop offset="1" stop-color="#131e2e"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-9" x1="400" y1="614" x2="400" y2="504" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#334155"/>
+      <stop offset="1" stop-color="#1e293b"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-10" x1="400" y1="588" x2="400" y2="508" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f59e0b"/>
+      <stop offset="1" stop-color="#b45309"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-11" x1="446.576" y1="665.673" x2="353.424" y2="504.327" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#334155"/>
+      <stop offset="1" stop-color="#1e293b"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-12" x1="400" y1="408" x2="400" y2="118" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3b2219"/>
+      <stop offset="1" stop-color="#24130d"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-13" x1="263.697" y1="368.07" x2="263.697" y2="294.221" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f2be9b"/>
+      <stop offset="1" stop-color="#df9f79"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-14" x1="536.303" y1="368.07" x2="536.303" y2="294.221" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f2be9b"/>
+      <stop offset="1" stop-color="#df9f79"/>
+    </linearGradient>
+    <radialGradient id="radial-gradient-1" cx="400" cy="311" r="159" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fde6d2"/>
+      <stop offset="0.68" stop-color="#f6c8a6"/>
+      <stop offset="1" stop-color="#e5a982"/>
+    </radialGradient>
+    <linearGradient id="linear-gradient-15" x1="336" y1="326" x2="336" y2="296" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0f4c5c"/>
+      <stop offset="0.55" stop-color="#1b7f8e"/>
+      <stop offset="1" stop-color="#48bfe3"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-16" x1="464" y1="326" x2="464" y2="296" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0f4c5c"/>
+      <stop offset="0.55" stop-color="#1b7f8e"/>
+      <stop offset="1" stop-color="#48bfe3"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-17" x1="279.115" y1="332" x2="279.115" y2="226" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4a2a1e"/>
+      <stop offset="1" stop-color="#321b13"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-18" x1="520.885" y1="332" x2="520.885" y2="226" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4a2a1e"/>
+      <stop offset="1" stop-color="#321b13"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-19" x1="400.277" y1="272" x2="400.277" y2="105.96" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5e3626"/>
+      <stop offset="0.65" stop-color="#3d2218"/>
+      <stop offset="1" stop-color="#29160f"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-20" x1="397.531" y1="253.315" x2="386.469" y2="126.874" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5e3626"/>
+      <stop offset="0.68" stop-color="#42251a"/>
+      <stop offset="1" stop-color="#2e1911"/>
+    </linearGradient>
+  </defs>
+  <title>SVGTuber_Studio_Avatar</title>
+  <g id="Layer_1" data-name="Layer 1" inkscape:label="Layer 1">
+    <g id="Hair_Back_Outer_Group" data-name="Hair_Back_Outer_Group [Follow {yaw: 11; pitch: 8; roll: 6; pivot: top}] [Sway {pivot: top; range: 3.2; stiffness: 0.22; damping: 0.88}]" inkscape:label="Hair_Back_Outer_Group [Follow {yaw: 11; pitch: 8; roll: 6; pivot: top}] [Sway {pivot: top; range: 3.2; stiffness: 0.22; damping: 0.88}]">
+      <path id="Hair_Back_Mass" d="M280 178 C234 226 214 345 232 458 C244 504 274 532 312 542 L488 542 C526 532 556 504 568 458 C586 345 566 226 520 178 Z" fill="url(#linear-gradient-1)" stroke="#1a0d09" stroke-width="3.2" stroke-linejoin="round"/>
+      <path id="Hair_Back_Tufts" d="M225 368 C208 408 210 452 228 484 C242 474 250 452 252 428 Z M575 368 C592 408 590 452 572 484 C558 474 550 452 548 428 Z" fill="#2d1811" stroke="#1a0d09" stroke-width="2.6" stroke-linejoin="round"/>
+    </g>
+    <g id="Body_Group" data-name="Body_Group [Idle {breathe: 0.018; period: 3.8s; pivot: bottom}] [Bounce {height: 3.5; speed: 15; squash: 0.018; pivot: bottom}]" inkscape:label="Body_Group [Idle {breathe: 0.018; period: 3.8s; pivot: bottom}] [Bounce {height: 3.5; speed: 15; squash: 0.018; pivot: bottom}]">
+      <path id="Hood_Back_Shell" d="M262 496 C254 456 304 434 400 434 C496 434 546 456 538 496 C534 526 490 548 400 548 C310 548 266 526 262 496 Z" fill="url(#linear-gradient-2)" stroke="#0b1120" stroke-width="3.2" stroke-linejoin="round"/>
+      <path id="Hood_Back_Lining" d="M282 498 C280 468 322 450 400 450 C478 450 520 468 518 498 C512 524 472 542 400 542 C328 542 288 524 282 498 Z" fill="url(#linear-gradient-3)" stroke="#451a03" stroke-width="2.2" stroke-linejoin="round"/>
+      <path id="Body" d="M332 512 L468 512 C512 522 564 542 592 578 C616 610 626 676 622 794 L178 794 C174 676 184 610 208 578 C236 542 288 522 332 512 Z" fill="url(#linear-gradient-4)" stroke="#090f1c" stroke-width="3.5" stroke-linejoin="round"/>
+      <g id="Neck_Group" data-name="Neck_Group [Follow {yaw: 4; pitch: 3; roll: 2; pivot: bottom}]" inkscape:label="Neck_Group [Follow {yaw: 4; pitch: 3; roll: 2; pivot: bottom}]">
+        <path id="Neck" d="M356 418 L444 418 L450 536 C420 550 380 550 350 536 Z" fill="url(#linear-gradient-5)" stroke="#5c3422" stroke-width="2.8" stroke-linejoin="round"/>
+        <path id="Neck_Shadow" d="M356 418 L444 418 L446 484 C418 502 382 502 354 484 Z" fill="#c98260" opacity="0.75"/>
+      </g>
+      <path id="Undershirt_Tee" d="M334 514 C368 536 432 536 466 514 L444 600 C414 608 386 608 356 600 Z" fill="#f7f2e8" stroke="#cbd5e1" stroke-width="2" stroke-linejoin="round"/>
+      <path id="Undershirt_Rib" d="M340 516 C372 536 428 536 460 516 L454 532 C424 548 376 548 346 532 Z" fill="#e5dec9" stroke="#b8af9e" stroke-width="1.6" stroke-linejoin="round"/>
+      <path id="Body_Front_Panels" d="M254 548 L348 528 L386 606 L386 794 L238 794 C236 704 242 612 254 548 Z M546 548 L452 528 L414 606 L414 794 L562 794 C564 704 558 612 546 548 Z" fill="url(#linear-gradient-6)" stroke="#0f172a" stroke-width="2.4" stroke-linejoin="round"/>
+      <rect id="Body_Zipper_Channel" x="396" y="602" width="8" height="192" fill="#0f172a" stroke="#475569" stroke-width="1.6" stroke-miterlimit="10"/>
+      <polygon id="Body_Zipper_Pull" points="393,612 407,612 405,632 395,632" fill="#cbd5e1" stroke="#1e293b" stroke-width="1.8" stroke-linejoin="round"/>
+      <g id="Arm_Left_Group" data-name="Arm_Left_Group [Follow {yaw: -2; pitch: 1; roll: 1.2; pivot: top}] [Sway {pivot: top; range: 2.8; stiffness: 0.24; damping: 0.84}]" inkscape:label="Arm_Left_Group [Follow {yaw: -2; pitch: 1; roll: 1.2; pivot: top}] [Sway {pivot: top; range: 2.8; stiffness: 0.24; damping: 0.84}]">
+        <path id="Arm_Left" d="M244 556 C204 584 182 652 178 794 L246 794 C246 706 252 632 268 574" fill="url(#linear-gradient-7)" stroke="#090f1c" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+        <polygon id="Arm_Left_Stripe" points="192,674 248,682 247,694 190,686" fill="#d97706" stroke="#0f172a" stroke-width="1.6" stroke-miterlimit="10"/>
+      </g>
+      <g id="Arm_Right_Group" data-name="Arm_Right_Group [Follow {yaw: -2; pitch: 1; roll: 1.2; pivot: top}] [Sway {pivot: top; range: 2.8; stiffness: 0.24; damping: 0.84}]" inkscape:label="Arm_Right_Group [Follow {yaw: -2; pitch: 1; roll: 1.2; pivot: top}] [Sway {pivot: top; range: 2.8; stiffness: 0.24; damping: 0.84}]">
+        <path id="Arm_Right" d="M556 556 C596 584 618 652 622 794 L554 794 C554 706 548 632 532 574" fill="url(#linear-gradient-8)" stroke="#090f1c" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+        <polygon id="Arm_Right_Stripe" points="608,674 552,682 553,694 610,686" fill="#d97706" stroke="#0f172a" stroke-width="1.6" stroke-miterlimit="10"/>
+      </g>
+      <g id="Collar_Group" data-name="Collar_Group [Follow {yaw: 4.5; pitch: 3; roll: 2; pivot: center}]" inkscape:label="Collar_Group [Follow {yaw: 4.5; pitch: 3; roll: 2; pivot: center}]">
+        <path id="Collar_Roll" d="M284 504 C296 544 352 582 400 598 C448 582 504 544 516 504 C534 522 534 556 508 578 C474 606 428 614 400 614 C372 614 326 606 292 578 C266 556 266 522 284 504 Z" fill="url(#linear-gradient-9)" stroke="#090f1c" stroke-width="3" stroke-linejoin="round"/>
+        <path id="Collar_Amber_Trim" d="M294 508 C312 542 358 572 400 586 C442 572 488 542 506 508 C514 518 510 536 492 552 C464 576 424 588 400 588 C376 588 336 576 308 552 C290 536 286 518 294 508 Z" fill="url(#linear-gradient-10)" stroke="#451a03" stroke-width="2" stroke-linejoin="round"/>
+        <path id="Headphone_Yokes" d="M304 524 L318 546 L308 554 L294 532 Z M496 524 L482 546 L492 554 L506 532 Z" fill="#94a3b8" stroke="#0f172a" stroke-width="2.2" stroke-linejoin="round"/>
+        <path id="Headphone_Cushions" d="M304 540 C318 532 344 544 358 566 C372 588 368 612 352 620 C336 628 310 616 296 594 C282 572 288 548 304 540 Z M496 540 C482 532 456 544 442 566 C428 588 432 612 448 620 C464 628 490 616 504 594 C518 572 512 548 496 540 Z" fill="#0f172a" stroke="#020617" stroke-width="2.6" stroke-linejoin="round"/>
+        <path id="Headphone_Shells" d="M294 548 C308 540 332 552 344 572 C356 592 354 614 340 622 C326 630 302 618 290 598 C278 578 280 556 294 548 Z M506 548 C492 540 468 552 456 572 C444 592 446 614 460 622 C474 630 498 618 510 598 C522 578 520 556 506 548 Z" fill="url(#linear-gradient-11)" stroke="#090f1c" stroke-width="2.8" stroke-linejoin="round"/>
+        <path id="Headphone_Accent_Rings" d="M302 562 C312 558 326 566 334 580 C342 594 340 608 330 612 M498 562 C488 558 474 566 466 580 C458 594 460 608 470 612" fill="none" stroke="#38bdf8" stroke-width="3" stroke-linecap="round" stroke-miterlimit="10"/>
+      </g>
+      <circle id="Eyelet_Left" cx="350" cy="590" r="6" fill="#0f172a" stroke="#d97706" stroke-width="2.2" stroke-miterlimit="10"/>
+      <circle id="Eyelet_Right" cx="450" cy="590" r="6" fill="#0f172a" stroke="#d97706" stroke-width="2.2" stroke-miterlimit="10"/>
+      <g id="Drawstring_Left_1" data-name="Drawstring_Left_1 [Sway {pivot: top; range: 7.5; stiffness: 0.22; damping: 0.86}] [Bounce {height: 3.5; speed: 16; squash: 0.01; pivot: top}]" inkscape:label="Drawstring_Left_1 [Sway {pivot: top; range: 7.5; stiffness: 0.22; damping: 0.86}] [Bounce {height: 3.5; speed: 16; squash: 0.01; pivot: top}]">
+        <path id="Cord_L_Upper" d="M350 592 C348 616 346 638 348 658" fill="none" stroke="#f7f2e8" stroke-width="5" stroke-linecap="round" stroke-miterlimit="10"/>
+        <g id="Drawstring_Left_2" data-name="Drawstring_Left_2 [Chain {factor: 0.75; lag: 3; pivot: top; whip: 0.20; range: 12}]" inkscape:label="Drawstring_Left_2 [Chain {factor: 0.75; lag: 3; pivot: top; whip: 0.20; range: 12}]">
+          <path id="Cord_L_Lower" d="M348 658 C349 678 350 698 350 714" fill="none" stroke="#f7f2e8" stroke-width="5" stroke-linecap="round" stroke-miterlimit="10"/>
+          <path id="Aglet_L" d="M349 710 L351 710 C352.657 710 354 711.343 354 713 L354 725 C354 726.657 352.657 728 351 728 L349 728 C347.343 728 346 726.657 346 725 L346 713 C346 711.343 347.343 710 349 710 Z" fill="#f59e0b" stroke="#451a03" stroke-width="1.8" stroke-miterlimit="10"/>
+        </g>
+      </g>
+      <g id="Drawstring_Right_1" data-name="Drawstring_Right_1 [Sway {pivot: top; range: 7.5; stiffness: 0.22; damping: 0.86}] [Bounce {height: 3.5; speed: 16; squash: 0.01; pivot: top}]" inkscape:label="Drawstring_Right_1 [Sway {pivot: top; range: 7.5; stiffness: 0.22; damping: 0.86}] [Bounce {height: 3.5; speed: 16; squash: 0.01; pivot: top}]">
+        <path id="Cord_R_Upper" d="M450 592 C452 616 454 638 452 658" fill="none" stroke="#f7f2e8" stroke-width="5" stroke-linecap="round" stroke-miterlimit="10"/>
+        <g id="Drawstring_Right_2" data-name="Drawstring_Right_2 [Chain {factor: 0.75; lag: 3; pivot: top; whip: 0.20; range: 12}]" inkscape:label="Drawstring_Right_2 [Chain {factor: 0.75; lag: 3; pivot: top; whip: 0.20; range: 12}]">
+          <path id="Cord_R_Lower" d="M452 658 C451 678 450 698 450 714" fill="none" stroke="#f7f2e8" stroke-width="5" stroke-linecap="round" stroke-miterlimit="10"/>
+          <path id="Aglet_R" d="M449 710 L451 710 C452.657 710 454 711.343 454 713 L454 725 C454 726.657 452.657 728 451 728 L449 728 C447.343 728 446 726.657 446 725 L446 713 C446 711.343 447.343 710 449 710 Z" fill="#f59e0b" stroke="#451a03" stroke-width="1.8" stroke-miterlimit="10"/>
+        </g>
+      </g>
+      <g id="Chest_Accessory_Group" data-name="Chest_Accessory_Group [Follow {yaw: 3; pitch: 2; pivot: center}] [Bounce {height: 3.5; speed: 18; squash: 0.03; pivot: center}]" inkscape:label="Chest_Accessory_Group [Follow {yaw: 3; pitch: 2; pivot: center}] [Bounce {height: 3.5; speed: 18; squash: 0.03; pivot: center}]">
+        <circle id="Pin_Badge_Base" cx="302" cy="670" r="16" fill="#0f172a" stroke="#f59e0b" stroke-width="2.4" stroke-miterlimit="10"/>
+        <path id="Pin_Badge_Wave" d="M294 670 L294 670 M298 665 L298 675 M302 661 L302 679 M306 665 L306 675 M310 669 L310 671" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-linecap="round" stroke-miterlimit="10"/>
+      </g>
+    </g>
+    <g id="Head_Group" data-name="Head_Group [Follow {yaw: 16; pitch: 12; roll: 8; pivot: center}]" inkscape:label="Head_Group [Follow {yaw: 16; pitch: 12; roll: 8; pivot: center}]">
+      <g id="Back_Hair_Inner_Group" data-name="Back_Hair_Inner_Group [Dist {factor: -0.08}] [Physics {stiffness: 0.14; damping: 0.85; mass: 0.45; pivot: top}]" inkscape:label="Back_Hair_Inner_Group [Dist {factor: -0.08}] [Physics {stiffness: 0.14; damping: 0.85; mass: 0.45; pivot: top}]">
+        <path id="Back_Hair_Inner" d="M268 228 C260 158 316 118 400 118 C484 118 540 158 532 228 C538 298 520 374 484 408 L316 408 C280 374 262 298 268 228 Z" fill="url(#linear-gradient-12)" stroke="#1a0d09" stroke-width="3" stroke-linejoin="round"/>
+      </g>
+      <g id="Ear_Left_Group" data-name="Ear_Left_Group [Follow {yaw: -2; pitch: -1; pivot: right}]" inkscape:label="Ear_Left_Group [Follow {yaw: -2; pitch: -1; pivot: right}]">
+        <path id="Ear_Left" d="M284 298 C254 286 238 304 242 332 C246 358 264 374 286 366 Z" fill="url(#linear-gradient-13)" stroke="#5c3422" stroke-width="2.8" stroke-linejoin="round"/>
+        <path id="Ear_Left_Inner" d="M276 312 C260 308 252 320 256 336 C260 348 270 352 278 348" fill="#cf8868" stroke="#8c4d34" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        <path id="Ear_Left_Cuff" d="M248 310 C236 310 236 322 248 322" fill="none" stroke="#e2e8f0" stroke-width="3.4" stroke-linecap="round" stroke-miterlimit="10"/>
+      </g>
+      <g id="Ear_Right_Group" data-name="Ear_Right_Group [Follow {yaw: -2; pitch: -1; pivot: left}]" inkscape:label="Ear_Right_Group [Follow {yaw: -2; pitch: -1; pivot: left}]">
+        <path id="Ear_Right" d="M516 298 C546 286 562 304 558 332 C554 358 536 374 514 366 Z" fill="url(#linear-gradient-14)" stroke="#5c3422" stroke-width="2.8" stroke-linejoin="round"/>
+        <path id="Ear_Right_Inner" d="M524 312 C540 308 548 320 544 336 C540 348 530 352 522 348" fill="#cf8868" stroke="#8c4d34" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+      <g id="Head_Base_Group">
+        <path id="Head" d="M400 152 C482 152 524 202 522 286 C520 352 504 402 468 438 C442 462 420 470 400 470 C380 470 358 462 332 438 C296 402 280 352 278 286 C276 202 318 152 400 152 Z" fill="url(#radial-gradient-1)" stroke="#5c3422" stroke-width="3.2" stroke-linejoin="round"/>
+        <path id="Head_Jaw_RimShadow" d="M294 374 C314 426 362 460 400 462 C438 460 486 426 506 374 C492 428 446 468 400 468 C354 468 308 428 294 374 Z" fill="#d48c6a" opacity="0.45"/>
+        <ellipse id="Cheek_Warmth_L" cx="316" cy="353" rx="24" ry="13" fill="#f0937b" opacity="0.24"/>
+        <ellipse id="Cheek_Warmth_R" cx="484" cy="353" rx="24" ry="13" fill="#f0937b" opacity="0.24"/>
+      </g>
+      <g id="Expr_Blush_Group" data-name="Expr_Blush_Group [Expression {name: blush}] [Fade {when: isBlush || smile &gt; 0.65; from: 0.0; to: 0.85; duration: 280ms}]" inkscape:label="Expr_Blush_Group [Expression {name: blush}] [Fade {when: isBlush || smile &gt; 0.65; from: 0.0; to: 0.85; duration: 280ms}]" style="display: none; opacity: 0;">
+        <ellipse id="Blush_Oval_L" cx="316" cy="350" rx="28" ry="14" fill="#f43f5e" opacity="0.42"/>
+        <ellipse id="Blush_Oval_R" cx="484" cy="350" rx="28" ry="14" fill="#f43f5e" opacity="0.42"/>
+        <path id="Blush_Lines" d="M304 354 L312 344 M316 355 L324 345 M476 355 L484 345 M488 354 L496 344" fill="none" stroke="#e11d48" stroke-width="2.2" stroke-linecap="round" stroke-miterlimit="10" opacity="0.55"/>
+      </g>
+      <g id="Eye_Open_Left_Group" data-name="Eye_Open_Left_Group [Hide {when: isBlinkL}]" inkscape:label="Eye_Open_Left_Group [Hide {when: isBlinkL}]">
+        <path id="Lid_Crease_Left" d="M308 283 C324 276 346 276 362 284" fill="none" stroke="#a66347" stroke-width="2" stroke-linecap="round" stroke-miterlimit="10" opacity="0.65"/>
+        <path id="Eye_Open_Left" d="M302 312 C306 293 324 288 338 289 C354 290 366 298 366 312 C364 325 350 331 334 331 C316 331 304 324 302 312 Z" fill="#fcfaf7" stroke="#3b2219" stroke-width="2.2" stroke-linejoin="round"/>
+        <path id="Eye_Shadow_Left" d="M304 308 C310 292 326 289 340 290 C354 291 364 297 365 308 C350 301 320 301 304 308 Z" fill="#dfd5cb"/>
+        <g id="Pupil_Left_Group" data-name="Pupil_Left_Group [Move {x: eyeX; y: eyeY; range: 5.5}]" inkscape:label="Pupil_Left_Group [Move {x: eyeX; y: eyeY; range: 5.5}]">
+          <ellipse id="Pupil_Left_Iris" cx="336" cy="311" rx="14" ry="15" fill="url(#linear-gradient-15)" stroke="#0b2933" stroke-width="2" stroke-miterlimit="10"/>
+          <ellipse id="Pupil_Left_Core" cx="336" cy="311" rx="7" ry="7.5" fill="#0f172a"/>
+          <circle id="Pupil_Left_Glint1" cx="329.75" cy="303.25" r="3.75" fill="#ffffff"/>
+          <circle id="Pupil_Left_Glint2" cx="341" cy="317.5" r="2" fill="#bae6fd" opacity="0.85"/>
+        </g>
+        <path id="Eyelash_Top_Left" d="M299 313 C305 291 324 285 342 287 C355 288 365 297 367 311 C359 300 347 294 334 294 C319 294 307 301 301 314 Z" fill="#26140e"/>
+        <path id="Eyelid_Bottom_Left" d="M314 331 C326 334 344 334 356 329" fill="none" stroke="#7c4631" stroke-width="1.8" stroke-linecap="round" stroke-miterlimit="10" opacity="0.55"/>
+      </g>
+      <g id="Eye_Open_Right_Group" data-name="Eye_Open_Right_Group [Hide {when: isBlinkR}]" inkscape:label="Eye_Open_Right_Group [Hide {when: isBlinkR}]">
+        <path id="Lid_Crease_Right" d="M492 283 C476 276 454 276 438 284" fill="none" stroke="#a66347" stroke-width="2" stroke-linecap="round" stroke-miterlimit="10" opacity="0.65"/>
+        <path id="Eye_Open_Right" d="M498 312 C494 293 476 288 462 289 C446 290 434 298 434 312 C436 325 450 331 466 331 C484 331 496 324 498 312 Z" fill="#fcfaf7" stroke="#3b2219" stroke-width="2.2" stroke-linejoin="round"/>
+        <path id="Eye_Shadow_Right" d="M496 308 C490 292 474 289 460 290 C446 291 436 297 435 308 C450 301 480 301 496 308 Z" fill="#dfd5cb"/>
+        <g id="Pupil_Right_Group" data-name="Pupil_Right_Group [Move {x: eyeX; y: eyeY; range: 5.5}]" inkscape:label="Pupil_Right_Group [Move {x: eyeX; y: eyeY; range: 5.5}]">
+          <ellipse id="Pupil_Right_Iris" cx="464" cy="311" rx="14" ry="15" fill="url(#linear-gradient-16)" stroke="#0b2933" stroke-width="2" stroke-miterlimit="10"/>
+          <ellipse id="Pupil_Right_Core" cx="464" cy="311" rx="7" ry="7.5" fill="#0f172a"/>
+          <circle id="Pupil_Right_Glint1" cx="457.75" cy="303.25" r="3.75" fill="#ffffff"/>
+          <circle id="Pupil_Right_Glint2" cx="469" cy="317.5" r="2" fill="#bae6fd" opacity="0.85"/>
+        </g>
+        <path id="Eyelash_Top_Right" d="M501 313 C495 291 476 285 458 287 C445 288 435 297 433 311 C441 300 453 294 466 294 C481 294 493 301 499 314 Z" fill="#26140e"/>
+        <path id="Eyelid_Bottom_Right" d="M486 331 C474 334 456 334 444 329" fill="none" stroke="#7c4631" stroke-width="1.8" stroke-linecap="round" stroke-miterlimit="10" opacity="0.55"/>
+      </g>
+      <g id="Eye_Closed_Left_Group" data-name="Eye_Closed_Left_Group [Show {when: isBlinkL}]" inkscape:label="Eye_Closed_Left_Group [Show {when: isBlinkL}]" style="display: none;">
+        <path id="Eye_Closed_Left_Crease" d="M308 306 C324 314 346 314 362 306" fill="none" stroke="#b56e50" stroke-width="2" stroke-linecap="round" stroke-miterlimit="10" opacity="0.65"/>
+        <path id="Eye_Closed_Left" d="M300 314 C318 326 348 326 366 312" fill="none" stroke="#26140e" stroke-width="4.2" stroke-linecap="round" stroke-miterlimit="10"/>
+      </g>
+      <g id="Eye_Closed_Right_Group" data-name="Eye_Closed_Right_Group [Show {when: isBlinkR}]" inkscape:label="Eye_Closed_Right_Group [Show {when: isBlinkR}]" style="display: none;">
+        <path id="Eye_Closed_Right_Crease" d="M492 306 C476 314 454 314 438 306" fill="none" stroke="#b56e50" stroke-width="2" stroke-linecap="round" stroke-miterlimit="10" opacity="0.65"/>
+        <path id="Eye_Closed_Right" d="M500 314 C482 326 452 326 434 312" fill="none" stroke="#26140e" stroke-width="4.2" stroke-linecap="round" stroke-miterlimit="10"/>
+      </g>
+      <g id="Face_Center_Group" data-name="Face_Center_Group [Dist {factor: 0.13}]" inkscape:label="Face_Center_Group [Dist {factor: 0.13}]">
+        <path id="Nose_Plane_Shadow" d="M397 308 C394 326 386 344 385 352 C384 358 392 364 402 364 C410 364 416 359 415 353 C406 356 396 355 393 349 Z" fill="#d58d6b" opacity="0.72"/>
+        <path id="Nose_Contour" d="M396 310 C393 328 386 344 386 352 C386 358 394 363 404 362" fill="none" stroke="#7c432d" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+        <ellipse id="Nose_Highlight" cx="398.5" cy="347.5" rx="3.5" ry="4.5" fill="#fff7ed" opacity="0.65"/>
+      </g>
+      <g id="Mouth_Resting_Group" data-name="Mouth_Resting_Group [Hide {when: isMouthOpen || isSmiling || isFrowning}]" inkscape:label="Mouth_Resting_Group [Hide {when: isMouthOpen || isSmiling || isFrowning}]">
+        <path id="Mouth_Resting" d="M372 401 C386 407 412 406 428 397" fill="none" stroke="#692923" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+        <path id="Mouth_Lower_Lip_Shadow" d="M390 413 C397 416 405 416 412 413" fill="none" stroke="#c9805f" stroke-width="2.4" stroke-linecap="round" stroke-miterlimit="10" opacity="0.55"/>
+      </g>
+      <g id="Mouth_Smile_Group" data-name="Mouth_Smile_Group [Show {when: isSmiling &amp;&amp; !isMouthOpen}] [Scale {y: smile; from: 0.92; to: 1.15; x: smile; fromx: 0.96; tox: 1.08; pivot: top}]" inkscape:label="Mouth_Smile_Group [Show {when: isSmiling &amp;&amp; !isMouthOpen}] [Scale {y: smile; from: 0.92; to: 1.15; x: smile; fromx: 0.96; tox: 1.08; pivot: top}]" style="display: none;">
+        <path id="Mouth_Smile_Cavity" d="M364 397 C384 402 416 402 436 397 C432 422 418 430 400 430 C382 430 368 422 364 397 Z" fill="#4c1219" stroke="#3b1316" stroke-width="2.6" stroke-linejoin="round"/>
+        <path id="Mouth_Smile_Teeth" d="M368 399 C386 403 414 403 432 399 C430 409 416 411 400 411 C384 411 370 409 368 399 Z" fill="#ffffff"/>
+        <path id="Mouth_Smile_Tongue" d="M382 422 C392 415 408 415 418 422 C412 428 388 428 382 422 Z" fill="#e56b65"/>
+      </g>
+      <g id="Mouth_Open_Group" data-name="Mouth_Open_Group [Show {when: isMouthOpen}] [Scale {y: mouthOpen; from: 0.28; to: 1.18; x: mouthOpen; fromx: 0.86; tox: 1.08; pivot: top}]" inkscape:label="Mouth_Open_Group [Show {when: isMouthOpen}] [Scale {y: mouthOpen; from: 0.28; to: 1.18; x: mouthOpen; fromx: 0.86; tox: 1.08; pivot: top}]" style="display: none;">
+        <path id="Mouth_Open_Cavity" d="M370 398 C386 394 414 394 430 398 C434 424 420 438 400 438 C380 438 366 424 370 398 Z" fill="#450f16" stroke="#3b1316" stroke-width="2.6" stroke-linejoin="round"/>
+        <path id="Mouth_Open_Teeth" d="M374 399 C388 396 412 396 426 399 C425 408 414 410 400 410 C386 410 375 408 374 399 Z" fill="#ffffff"/>
+        <path id="Mouth_Tongue" d="M380 426 C390 416 410 416 420 426 C414 436 386 436 380 426 Z" fill="#e56b65"/>
+      </g>
+      <g id="Mouth_Frown_Group" data-name="Mouth_Frown_Group [Show {when: isFrowning &amp;&amp; !isMouthOpen &amp;&amp; !isSmiling}]" inkscape:label="Mouth_Frown_Group [Show {when: isFrowning &amp;&amp; !isMouthOpen &amp;&amp; !isSmiling}]" style="display: none;">
+        <path id="Mouth_Frown" d="M373 410 C387 400 413 400 427 410" fill="none" stroke="#692923" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+        <path id="Mouth_Frown_Lip_Shadow" d="M391 416 C397 418 404 418 410 416" fill="none" stroke="#c9805f" stroke-width="2.2" stroke-linecap="round" stroke-miterlimit="10" opacity="0.55"/>
+      </g>
+      <g id="Brow_Left_Group" data-name="Brow_Left_Group [Move {y: browL; rangeY: -9}] [Rotate {param: browL; range: -6; pivot: center}]" inkscape:label="Brow_Left_Group [Move {y: browL; rangeY: -9}] [Rotate {param: browL; range: -6; pivot: center}]">
+        <path id="Brow_Left" d="M296 273 C312 259 344 257 366 266 C367 271 364 275 358 274 C338 269 314 270 298 277 Z" fill="#2b1710" stroke="#1a0d09" stroke-width="1.4" stroke-linejoin="round"/>
+      </g>
+      <g id="Brow_Right_Group" data-name="Brow_Right_Group [Move {y: browR; rangeY: -9}] [Rotate {param: browR; range: 6; pivot: center}]" inkscape:label="Brow_Right_Group [Move {y: browR; rangeY: -9}] [Rotate {param: browR; range: 6; pivot: center}]">
+        <path id="Brow_Right" d="M504 273 C488 259 456 257 434 266 C433 271 436 275 442 274 C462 269 486 270 502 277 Z" fill="#2b1710" stroke="#1a0d09" stroke-width="1.4" stroke-linejoin="round"/>
+      </g>
+      <g id="Expr_Angry_Group" data-name="Expr_Angry_Group [Expression {name: angry}] [Fade {when: isAngry; from: 0.0; to: 1.0; duration: 220ms}]" inkscape:label="Expr_Angry_Group [Expression {name: angry}] [Fade {when: isAngry; from: 0.0; to: 1.0; duration: 220ms}]" style="display: none; opacity: 0;">
+        <path id="Angry_Brow_Shadow" d="M366 266 C386 276 414 276 434 266 C422 284 378 284 366 266 Z" fill="#9a3412" opacity="0.35"/>
+        <path id="Angry_Cross_Pop" d="M476 196 C484 204 484 208 474 214 M498 196 C490 204 490 208 500 214 M478 224 C484 216 490 216 496 224" fill="none" stroke="#ef4444" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+      <g id="Side_Hair_Left_1" data-name="Side_Hair_Left_1 [Dist {factor: 0.07}] [Sway {pivot: top; range: 6.5; yaw: 0.70; gravity: 0.65; stiffness: 0.22; damping: 0.86}]" inkscape:label="Side_Hair_Left_1 [Dist {factor: 0.07}] [Sway {pivot: top; range: 6.5; yaw: 0.70; gravity: 0.65; stiffness: 0.22; damping: 0.86}]">
+        <path id="Side_Lock_L_Upper" d="M274 226 C264 258 264 298 272 332 C284 322 292 298 292 270 C292 248 286 232 274 226 Z" fill="url(#linear-gradient-17)" stroke="#1a0d09" stroke-width="2.6" stroke-linejoin="round"/>
+        <g id="Side_Hair_Left_2" data-name="Side_Hair_Left_2 [Chain {factor: 0.75; lag: 3; pivot: top; whip: 0.20; range: 12}]" inkscape:label="Side_Hair_Left_2 [Chain {factor: 0.75; lag: 3; pivot: top; whip: 0.20; range: 12}]">
+          <path id="Side_Lock_L_Lower" d="M272 322 C268 352 274 384 288 404 C290 382 290 354 286 324 Z" fill="#321b13" stroke="#1a0d09" stroke-width="2.4" stroke-linejoin="round"/>
+        </g>
+      </g>
+      <g id="Side_Hair_Right_1" data-name="Side_Hair_Right_1 [Dist {factor: 0.07}] [Sway {pivot: top; range: 6.5; yaw: 0.70; gravity: 0.65; stiffness: 0.22; damping: 0.86}]" inkscape:label="Side_Hair_Right_1 [Dist {factor: 0.07}] [Sway {pivot: top; range: 6.5; yaw: 0.70; gravity: 0.65; stiffness: 0.22; damping: 0.86}]">
+        <path id="Side_Lock_R_Upper" d="M526 226 C536 258 536 298 528 332 C516 322 508 298 508 270 C508 248 514 232 526 226 Z" fill="url(#linear-gradient-18)" stroke="#1a0d09" stroke-width="2.6" stroke-linejoin="round"/>
+        <g id="Side_Hair_Right_2" data-name="Side_Hair_Right_2 [Chain {factor: 0.75; lag: 3; pivot: top; whip: 0.20; range: 12}]" inkscape:label="Side_Hair_Right_2 [Chain {factor: 0.75; lag: 3; pivot: top; whip: 0.20; range: 12}]">
+          <path id="Side_Lock_R_Lower" d="M528 322 C532 352 526 384 512 404 C510 382 510 354 514 324 Z" fill="#321b13" stroke="#1a0d09" stroke-width="2.4" stroke-linejoin="round"/>
+        </g>
+      </g>
+      <g id="Hair_Crown_Group" data-name="Hair_Crown_Group [Dist {factor: 0.06}]" inkscape:label="Hair_Crown_Group [Dist {factor: 0.06}]">
+        <path id="Hair_Crown_Base" d="M268 272 C258 182 308 108 402 106 C496 104 544 178 532 272 C520 234 502 204 470 190 C430 172 364 174 326 194 C296 210 280 236 268 272 Z" fill="url(#linear-gradient-19)" stroke="#1a0d09" stroke-width="3.2" stroke-linejoin="round"/>
+        <path id="Hair_Crown_Sheen" d="M308 164 C348 134 446 132 490 164 C452 150 354 152 308 164 Z" fill="#8c543c" opacity="0.55"/>
+      </g>
+      <g id="Forelock_Group" data-name="Forelock_Group [Dist {factor: 0.08}] [Sway {pivot: top; range: 4.5; stiffness: 0.22; damping: 0.88}]" inkscape:label="Forelock_Group [Dist {factor: 0.08}] [Sway {pivot: top; range: 4.5; stiffness: 0.22; damping: 0.88}]">
+        <path id="Forelock_Cast_Shadow" d="M332 146 C378 142 446 154 498 206 C468 204 438 192 414 176 C432 204 452 228 474 242 C428 236 392 214 366 184 C362 212 346 236 322 250 C324 222 326 196 334 174 C312 198 294 224 282 248 C284 198 304 162 332 146 Z" fill="#d48c6a" opacity="0.38"/>
+        <path id="Forelock_Main" d="M280 242 C294 216 314 190 336 166 C328 188 326 216 324 244 C348 228 364 204 368 176 C394 206 430 228 478 236 C456 222 436 198 416 168 C442 186 472 198 504 202 C458 148 386 130 332 138 C302 154 282 190 280 242 Z" fill="url(#linear-gradient-20)" stroke="#1a0d09" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+        <path id="Forelock_Highlight" d="M352 152 C388 152 428 168 458 196 C430 184 392 170 352 152 Z" fill="#9c5f44" opacity="0.65"/>
+      </g>
+      <g id="Top_Accessory_Left_Group" data-name="Top_Accessory_Left_Group [Sway {pivot: bottom; range: 5.5; stiffness: 0.24; damping: 0.86}]" inkscape:label="Top_Accessory_Left_Group [Sway {pivot: bottom; range: 5.5; stiffness: 0.24; damping: 0.86}]">
+        <path id="Top_Cowlick_Tuft" d="M344 122 C336 96 352 78 378 82 C362 92 358 106 364 120 Z" fill="#5e3626" stroke="#1a0d09" stroke-width="2.6" stroke-linejoin="round"/>
+      </g>
+      <g id="Expr_Sweat_Group" data-name="Expr_Sweat_Group [Expression {name: sweat}] [Fade {when: isSweat; from: 0.0; to: 1.0; duration: 240ms}]" inkscape:label="Expr_Sweat_Group [Expression {name: sweat}] [Fade {when: isSweat; from: 0.0; to: 1.0; duration: 240ms}]" style="display: none; opacity: 0;">
+        <path id="Sweat_Drop_Body" d="M516 218 C516 218 502 240 502 252 C502 260 508 266 516 266 C524 266 530 260 530 252 C530 240 516 218 516 218 Z" fill="#38bdf8" stroke="#0284c7" stroke-width="2.2" stroke-linejoin="round"/>
+        <ellipse id="Sweat_Drop_Glint" cx="510.5" cy="249.5" rx="2.5" ry="4.5" fill="#e0f2fe"/>
+      </g>
+      <g id="Expr_Sparkle_Group" data-name="Expr_Sparkle_Group [Expression {name: sparkle}] [Fade {when: isSparkle; from: 0.0; to: 1.0; duration: 220ms}]" inkscape:label="Expr_Sparkle_Group [Expression {name: sparkle}] [Fade {when: isSparkle; from: 0.0; to: 1.0; duration: 220ms}]" style="display: none; opacity: 0;">
+        <polygon id="Sparkle_Star_L" points="248,212 251.536,228.464 268,232 251.536,235.536 248,252 244.464,235.536 228,232 244.464,228.464" fill="#fbbf24" stroke="#f59e0b" stroke-width="1.6" stroke-miterlimit="10"/>
+        <polygon id="Sparkle_Star_R" points="554,192 557.889,210.111 576,214 557.889,217.889 554,236 550.111,217.889 532,214 550.111,210.111" fill="#fbbf24" stroke="#f59e0b" stroke-width="1.6" stroke-miterlimit="10"/>
+        <polygon id="Sparkle_Star_Small" points="572,241 574.121,249.879 583,252 574.121,254.121 572,263 569.879,254.121 561,252 569.879,249.879" fill="#38bdf8"/>
+      </g>
+    </g>
+  </g>
+</svg>

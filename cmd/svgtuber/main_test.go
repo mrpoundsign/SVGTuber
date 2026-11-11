@@ -54,6 +54,21 @@ func TestDefaultAvatarCandidatesAndVersion(t *testing.T) {
 	if got := currentNormalizedVersion(); got != "0.0.10" {
 		t.Errorf("currentNormalizedVersion() for v0.0.10 = %q, want 0.0.10", got)
 	}
+
+	wsDir := t.TempDir()
+	builtinAvatar, err := ensureDefaultAvatarWorkspace(wsDir)
+	if err != nil {
+		t.Fatalf("ensureDefaultAvatarWorkspace: %v", err)
+	}
+	if !strings.HasSuffix(builtinAvatar, "@default~avatar.svg") {
+		t.Fatalf("expected virtual @default~avatar.svg path without cluttering disk, got %q", builtinAvatar)
+	}
+	if _, err := os.Stat(filepath.Join(wsDir, "accessories")); err != nil {
+		t.Fatalf("expected workspace accessories folder created: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(wsDir, "avatar.svg")); !os.IsNotExist(err) {
+		t.Fatalf("expected no duplicate avatar.svg written to disk on startup")
+	}
 }
 
 func TestFormatBannerLines_StreamerModeRedactsURLsAndPaths(t *testing.T) {

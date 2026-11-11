@@ -78,7 +78,8 @@ type ParamFrame struct {
 	VisemeU          float64            `json:"visemeU,omitempty"`
 	VisemeE          float64            `json:"visemeE,omitempty"`
 	VisemeO          float64            `json:"visemeO,omitempty"`
-	BounceAmount     float64            `json:"bounceAmount"`
+	BounceAmount           float64            `json:"bounceAmount"`
+	PoseSmoothing          float64            `json:"poseSmoothing,omitempty"`
 	PhysicsEnabled         bool               `json:"physicsEnabled"`
 	PhysicsAmount          float64            `json:"physicsAmount"`
 	DepthZoomAmount        float64            `json:"depthZoomAmount"`

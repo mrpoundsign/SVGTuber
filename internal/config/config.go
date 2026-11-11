@@ -862,6 +862,9 @@ func scanSVGDir(dir string, excludeAccessories bool) ([]string, error) {
 				if excludeAccessories && (strings.HasPrefix(strings.ToLower(cleanRel), "accessories/") || strings.EqualFold(cleanRel, "accessories")) {
 					return nil
 				}
+				if strings.HasPrefix(strings.ToLower(filepath.Base(cleanRel)), "@default~") {
+					return nil
+				}
 				results = append(results, cleanRel)
 			}
 		}

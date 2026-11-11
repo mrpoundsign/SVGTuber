@@ -5,7 +5,14 @@
 import type { RigDefinition, AccessoryConfig, ParamFrame } from "../shared/types.ts";
 import { evaluateCondition, parseDirectiveString, parseDuration, type DirectiveItem } from "./directives.ts";
 
-export type PartRole25D = "head_root" | "ear_or_horn" | "face_feature" | "face_dist" | "snout_sub" | "other";
+export type PartRole25D =
+  | "head_root"
+  | "ear_or_horn"
+  | "face_feature"
+  | "face_dist"
+  | "snout_sub"
+  | "hair_front"
+  | "other";
 
 export interface RigBinding {
   el: SVGGraphicsElement;
@@ -20,6 +27,11 @@ export interface RigBinding {
   accId?: string;
   _sideOffset?: number;
   _isHeadRoot?: boolean;
+  _isBodyRoot?: boolean;
+  _isBackOfHead?: boolean;
+  _bilateralWide?: boolean;
+  _neckLever?: number;
+  _mirrorSign?: 1 | -1;
   _partRole?: PartRole25D;
   _scaleCy?: number;
   _currentTx?: number;
@@ -144,6 +156,13 @@ export function computeEyeExclusivity(states: {
   };
 }
 
+function safeCssEscape(val: string): string {
+  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+    return CSS.escape(val);
+  }
+  return val.replace(/([^\w-])/g, "\\$1");
+}
+
 export function findAnchorTarget(
   svg: SVGSVGElement,
   targetName: string,
@@ -151,40 +170,53 @@ export function findAnchorTarget(
 ): SVGGraphicsElement {
   if (!targetName || targetName === "root_svg") return svg as any;
 
-  let target = svg.querySelector<SVGGraphicsElement>(`#${CSS.escape(targetName)}`);
+  const escaped = safeCssEscape(targetName);
+
+  let target = svg.querySelector<SVGGraphicsElement>(`#${escaped}`);
   if (target) return target;
 
   target =
-    svg.querySelector<SVGGraphicsElement>(`[data-name="${CSS.escape(targetName)}"]`) ||
-    svg.querySelector<SVGGraphicsElement>(`[inkscape\\:label="${CSS.escape(targetName)}"]`) ||
-    svg.querySelector<SVGGraphicsElement>(`[aria-label="${CSS.escape(targetName)}"]`);
+    svg.querySelector<SVGGraphicsElement>(`[data-name="${escaped}"]`) ||
+    svg.querySelector<SVGGraphicsElement>(`[inkscape\\:label="${escaped}"]`) ||
+    svg.querySelector<SVGGraphicsElement>(`[aria-label="${escaped}"]`);
   if (target) return target;
 
-  target =
-    svg.querySelector<SVGGraphicsElement>(`[id*="${CSS.escape(targetName)}"]`) ||
-    svg.querySelector<SVGGraphicsElement>(`[data-name*="${CSS.escape(targetName)}"]`) ||
-    svg.querySelector<SVGGraphicsElement>(`[inkscape\\:label*="${CSS.escape(targetName)}"]`);
-  if (target) return target;
-
-  const isHeadTarget = targetName.toLowerCase().includes("head");
+  const isHeadTarget = /^(layer_head|head|head_group|head_root)$/i.test(targetName.trim());
   if (isHeadTarget) {
+    const headNameRegex = /^(layer_head|head|head_group|head_root)$/i;
     for (const b of bindings) {
       if (b.isAccessoryBinding) continue;
-      const lowerId = (b.id || "").toLowerCase();
-      const lowerLabel = (b.label || "").toLowerCase();
-      if (lowerId.includes("head") || lowerLabel.includes("head")) {
+      const cleanId = (b.id || "").trim();
+      // Strip IAMS [...] directive blocks before matching so parameter names like `headRoll`
+      // on non-head elements (e.g. chest drawstrings or tails) never hijack headNode!
+      const labelBase = (b.label || "").replace(/\[[^\]]*\]/g, "").trim();
+      if (
+        headNameRegex.test(cleanId) ||
+        headNameRegex.test(labelBase) ||
+        /^(head|layer_head)\b/i.test(cleanId) ||
+        /^(head|layer_head)\b/i.test(labelBase)
+      ) {
         return b.el;
       }
     }
     target =
+      svg.querySelector<SVGGraphicsElement>("#Head_Group") ||
       svg.querySelector<SVGGraphicsElement>("#layer_head") ||
+      svg.querySelector<SVGGraphicsElement>("#Head") ||
       svg.querySelector<SVGGraphicsElement>("#head") ||
-      svg.querySelector<SVGGraphicsElement>('[data-name*="Head" i]') ||
-      svg.querySelector<SVGGraphicsElement>('[inkscape\\:label*="Head" i]') ||
-      svg.querySelector<SVGGraphicsElement>('[id*="Head" i]') ||
-      svg.querySelector<SVGGraphicsElement>('[id*="head" i]');
+      svg.querySelector<SVGGraphicsElement>('[id^="Head_Group" i]') ||
+      svg.querySelector<SVGGraphicsElement>('[data-name^="Head_Group" i]') ||
+      svg.querySelector<SVGGraphicsElement>('[data-name^="Head " i]') ||
+      svg.querySelector<SVGGraphicsElement>('[inkscape\\:label^="Head_Group" i]') ||
+      svg.querySelector<SVGGraphicsElement>('[inkscape\\:label^="Head " i]');
     if (target) return target;
   }
+
+  target =
+    svg.querySelector<SVGGraphicsElement>(`[id*="${escaped}"]`) ||
+    svg.querySelector<SVGGraphicsElement>(`[data-name*="${escaped}"]`) ||
+    svg.querySelector<SVGGraphicsElement>(`[inkscape\\:label*="${escaped}"]`);
+  if (target) return target;
 
   return svg as any;
 }
@@ -195,6 +227,7 @@ export interface Perspective25DOptions {
   sideOffset?: number;
   partRole?: PartRole25D;
   isHeadRoot?: boolean;
+  bilateralWide?: boolean;
   distFactor?: number;
   amount?: number;
   foreshorten?: number;
@@ -212,6 +245,101 @@ export interface Perspective25DResult {
   extraTy: number;
 }
 
+/**
+ * Soft spherical saturation curve (slope 1.0 near 0 deg, smoothly tapering toward +/-maxArcDeg)
+ * so extreme head turns wrap organically around a spherical arc rather than sliding linearly off the neck/skull.
+ */
+export function softArcDeg(deg: number, maxArcDeg: number = 38): number {
+  if (!deg || isNaN(deg)) return 0;
+  return maxArcDeg * Math.tanh(deg / maxArcDeg);
+}
+
+/**
+ * Computes the neck-hinged circular arc offset when a center-pivoted head rolls by rotDeg.
+ * Prevents the head from spinning like a wheel around the nose and kicking the chin sideways off the collar.
+ */
+export function computeNeckRollArc(rotDeg: number, neckLever: number): { dx: number; dy: number } {
+  if (!rotDeg || !neckLever || neckLever <= 0) return { dx: 0, dy: 0 };
+  const rad = (rotDeg * Math.PI) / 180;
+  return {
+    dx: Math.sin(rad) * neckLever,
+    dy: (1 - Math.cos(rad)) * neckLever * 0.45,
+  };
+}
+
+/**
+ * Detects whether an SVG transform string contains an odd number of coordinate reflections
+ * (such as Inkscape horizontal flip `matrix(-1,0,0,1,tx,0)` or `scale(-1, 1)`).
+ * When reflected (-1), screen-space horizontal translation, rotation, and skew invert sign in local space.
+ */
+export function computeTransformMirrorSign(transformStr: string | undefined | null): 1 | -1 {
+  if (!transformStr) return 1;
+  let sign: 1 | -1 = 1;
+  const fnRegex = /(matrix|scale)\s*\(([^)]+)\)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = fnRegex.exec(transformStr)) !== null) {
+    const fn = match[1].toLowerCase();
+    const nums = match[2]
+      .split(/[\s,]+/)
+      .filter(Boolean)
+      .map(Number);
+    if (fn === "matrix" && nums.length >= 4) {
+      const det = nums[0] * nums[3] - nums[1] * nums[2];
+      if (det < 0) sign = sign === 1 ? -1 : 1;
+    } else if (fn === "scale" && nums.length >= 1) {
+      const sx = nums[0];
+      const sy = nums.length >= 2 ? nums[1] : sx;
+      if (sx * sy < 0) sign = sign === 1 ? -1 : 1;
+    }
+  }
+  return sign;
+}
+
+function resolveElementMirrorAndHeadX(
+  el: SVGGraphicsElement,
+  localCx: number,
+  localCy: number,
+  svg: SVGSVGElement,
+  headNode: SVGGraphicsElement | null
+): { mirrorSign: 1 | -1; headSpaceCx: number } {
+  try {
+    if (typeof el.getCTM === "function" && typeof svg.getCTM === "function") {
+      const elCTM = el.getCTM();
+      const svgCTM = svg.getCTM();
+      if (elCTM && svgCTM) {
+        const elDet = elCTM.a * elCTM.d - elCTM.b * elCTM.c;
+        const svgDet = svgCTM.a * svgCTM.d - svgCTM.b * svgCTM.c;
+        if (Math.abs(elDet) > 1e-6 && Math.abs(svgDet) > 1e-6) {
+          const mirrorSign: 1 | -1 = elDet * svgDet < 0 ? -1 : 1;
+          const refCTM = headNode && headNode !== (svg as any) && headNode.getCTM ? headNode.getCTM() : svgCTM;
+          if (refCTM && typeof refCTM.inverse === "function") {
+            const refDet = refCTM.a * refCTM.d - refCTM.b * refCTM.c;
+            if (Math.abs(refDet) > 1e-6) {
+              const rel = refCTM.inverse().multiply(elCTM);
+              const hx = rel.a * localCx + rel.c * localCy + rel.e;
+              if (!isNaN(hx) && isFinite(hx)) {
+                return { mirrorSign, headSpaceCx: hx };
+              }
+            }
+          }
+          return { mirrorSign, headSpaceCx: localCx };
+        }
+      }
+    }
+  } catch {}
+
+  let sign: 1 | -1 = 1;
+  let cur: Element | null = el;
+  while (cur && cur !== svg && cur.tagName && cur.tagName.toLowerCase() !== "svg") {
+    const tAttr = cur.getAttribute("transform");
+    if (tAttr && computeTransformMirrorSign(tAttr) === -1) {
+      sign = sign === 1 ? -1 : 1;
+    }
+    cur = cur.parentElement;
+  }
+  return { mirrorSign: sign, headSpaceCx: localCx };
+}
+
 export function classifyRigBindings25D(
   svg: SVGSVGElement,
   bindings: RigBinding[],
@@ -219,26 +347,61 @@ export function classifyRigBindings25D(
 ): void {
   let headCenterCx = 0;
   let headHalfWidth = 100;
-  let headNeckCy = 0;
+  let headTopY = 0;
+  let headHeight = 200;
 
   const headNode = findAnchorTarget(svg, "layer_head", bindings);
+  let skullBaseEl: SVGGraphicsElement | null = null;
   if (headNode && headNode !== (svg as any)) {
     try {
-      const skullBase =
+      skullBaseEl =
         headNode.querySelector<SVGGraphicsElement>("#Head_Base_Group, #Head, #head_base, #face_base, #ellipse7") ||
         headNode;
-      const hb = skullBase.getBBox();
+      const hb = skullBaseEl.getBBox();
       if (hb && hb.width > 0) {
         headCenterCx = hb.x + hb.width / 2;
         headHalfWidth = Math.max(20, hb.width / 2);
-        headNeckCy = hb.y + hb.height * 0.88;
+        headTopY = hb.y;
+        headHeight = Math.max(40, hb.height);
       }
     } catch {}
   }
   if (headCenterCx === 0 && fallbackCenter) {
     headCenterCx = fallbackCenter.x;
     headHalfWidth = Math.max(40, fallbackCenter.x * 0.35);
-    headNeckCy = fallbackCenter.y * 1.15;
+    headTopY = fallbackCenter.y - 110;
+    headHeight = 220;
+  }
+
+  // Auto-bind unrigged facial sibling elements inside headNode (such as static Brows or Nose paths
+  // that have no IAMS directives of their own) so 2.5D head turns move the whole face coherently
+  // instead of leaving unrigged noses/eyebrows frozen on the skull while eyes and mouths wrap.
+  if (headNode && headNode !== (svg as any) && headNode.children) {
+    const faceSiblingRegex = /\b(brows?|eyebrows?|nose|snout|cheeks?|freckles?|whiskers?|glasses)\b/i;
+    Array.from(headNode.children).forEach((child) => {
+      const gChild = child as SVGGraphicsElement;
+      if (!gChild || gChild === skullBaseEl || gChild.classList?.contains("svgtuber-accessory")) return;
+      if (bindings.some((existing) => existing.el === gChild || gChild.contains(existing.el) || existing.el.contains(gChild))) {
+        return;
+      }
+      const rawMeta = `${gChild.id || ""} ${gChild.getAttribute("inkscape:label") || ""} ${gChild.getAttribute("data-name") || ""}`;
+      if (!faceSiblingRegex.test(rawMeta)) return;
+      try {
+        const cb = gChild.getBBox();
+        if (cb && (cb.width > 0 || cb.height > 0)) {
+          bindings.push({
+            el: gChild,
+            id: gChild.id || "face_auto",
+            label: rawMeta.trim(),
+            cx: cb.x + cb.width / 2,
+            cy: cb.y + cb.height / 2,
+            bbox: { x: cb.x, y: cb.y, width: cb.width, height: cb.height },
+            baseTransform: gChild.getAttribute("transform") || "",
+            directives: [],
+          });
+        }
+      } catch {}
+    });
   }
 
   for (const b of bindings) {
@@ -252,32 +415,66 @@ export function classifyRigBindings25D(
       lowerLabel.startsWith("head ") ||
       lowerLabel.startsWith("head[") ||
       lowerLabel.startsWith("head_group");
+
+    const hasExplicitFollow = b.directives.some((d) => {
+      const t = (d.type || (d as any).Type || d.name || "").toLowerCase().trim();
+      return t === "follow";
+    });
+    b._isBodyRoot =
+      !b._isHeadRoot &&
+      !b.isAccessoryBinding &&
+      !hasExplicitFollow &&
+      (lowerId === "layer_body" ||
+        lowerId === "body" ||
+        lowerId === "body_group" ||
+        lowerId === "torso" ||
+        lowerLabel.startsWith("body ") ||
+        lowerLabel.startsWith("body[") ||
+        lowerLabel.startsWith("body_group"));
   }
 
   const initialCount = bindings.length;
   for (let idx = 0; idx < initialCount; idx++) {
     const b = bindings[idx];
-    if (b._isHeadRoot) {
-      b._partRole = "head_root";
-      b._sideOffset = 0;
-      b._scaleCy = b.cy;
-      continue;
-    }
-
-    b._scaleCy = b.cy;
-    let visualCx = b.cx;
+    let localCx = b.cx;
+    let localCy = b.cy;
     if (b.bbox && b.bbox.width > 0) {
-      visualCx = b.bbox.x + b.bbox.width / 2;
+      localCx = b.bbox.x + b.bbox.width / 2;
+      localCy = b.bbox.y + b.bbox.height / 2;
     } else {
       try {
         const eb = b.el.getBBox();
         if (eb && eb.width > 0) {
           b.bbox = { x: eb.x, y: eb.y, width: eb.width, height: eb.height };
-          visualCx = eb.x + eb.width / 2;
+          localCx = eb.x + eb.width / 2;
+          localCy = eb.y + eb.height / 2;
         }
       } catch {}
     }
-    b._sideOffset = Math.max(-1, Math.min(1, (visualCx - headCenterCx) / headHalfWidth));
+
+    const { mirrorSign, headSpaceCx } = resolveElementMirrorAndHeadX(b.el, localCx, localCy, svg, headNode);
+    b._mirrorSign = mirrorSign;
+
+    if (b._isHeadRoot) {
+      b._partRole = "head_root";
+      b._sideOffset = 0;
+      b._scaleCy = b.cy;
+      // If head pivot is near the center of the skull rather than already at the neck base,
+      // attach a gentle neck lever arm so headRoll arcs subtly over the collar without kicking sideways on yaw turns.
+      const neckBaseY = headTopY + headHeight * 0.88;
+      if (b.cy < headTopY + headHeight * 0.75) {
+        b._neckLever = Math.min(22, Math.max(0, (neckBaseY - b.cy) * 0.18));
+      } else {
+        b._neckLever = 0;
+      }
+      continue;
+    }
+
+    b._scaleCy = b.cy;
+    b._sideOffset = Math.max(-1, Math.min(1, (headSpaceCx - headCenterCx) / headHalfWidth));
+    b._bilateralWide = Boolean(
+      b.bbox && b.bbox.width > headHalfWidth * 1.3 && Math.abs(b._sideOffset) < 0.2
+    );
 
     const inHead = Boolean(headNode && headNode !== (svg as any) && headNode.contains(b.el));
     if (!inHead) {
@@ -309,7 +506,7 @@ export function classifyRigBindings25D(
         if (dpBBox && dpBBox.width > 0) {
           const dpCx = dpBBox.x + dpBBox.width / 2;
           const dpHalfW = Math.max(20, dpBBox.width / 2);
-          b._sideOffset = Math.max(-1, Math.min(1, (visualCx - dpCx) / dpHalfW));
+          b._sideOffset = Math.max(-1, Math.min(1, (localCx - dpCx) / dpHalfW));
         }
       } else {
         b._partRole = "other";
@@ -326,8 +523,16 @@ export function classifyRigBindings25D(
       return t === "sway";
     });
     const lowerCombined = `${(b.id || "").toLowerCase()} ${(b.label || "").toLowerCase()}`;
+    const isHairLike = /hair|bang|forelock|ahoge|braid|mane|ponytail|twintail/.test(lowerCombined);
+    const isBackHair = /back.?hair|hair.?back|behind/.test(lowerCombined);
 
-    if (hasDist) {
+    if (isBackHair) {
+      // Back hair behind the skull gets its counter-parallax from [Dist] + [Physics], not front-snout projection.
+      // Mark _isBackOfHead so legacy avatars with positive `Back Hair [Dist {factor: 0.1}]` inside Head
+      // automatically shift less than Head (counter-parallax) without requiring any SVG file edits.
+      b._partRole = "other";
+      b._isBackOfHead = true;
+    } else if (hasDist && !isHairLike) {
       b._partRole = "face_dist";
       b._scaleCy = b.cy;
       // Also auto-bind any unbound Nostril sub-elements inside this snout group for 2.5D muzzle curvature
@@ -342,6 +547,7 @@ export function classifyRigBindings25D(
             const dpBBox = b.bbox;
             const dpCx = dpBBox && dpBBox.width > 0 ? dpBBox.x + dpBBox.width / 2 : headCenterCx;
             const dpHalfW = dpBBox && dpBBox.width > 0 ? Math.max(20, dpBBox.width / 2) : headHalfWidth;
+            const subInfo = resolveElementMirrorAndHeadX(nEl, nCx, nCy, svg, headNode);
             bindings.push({
               el: nEl,
               id: nEl.id || "nostril",
@@ -352,6 +558,7 @@ export function classifyRigBindings25D(
               baseTransform: nEl.getAttribute("transform") || "",
               directives: [],
               _isHeadRoot: false,
+              _mirrorSign: subInfo.mirrorSign,
               _partRole: "snout_sub",
               _scaleCy: nCy,
               _sideOffset: Math.max(-1, Math.min(1, (nCx - dpCx) / dpHalfW)),
@@ -359,6 +566,8 @@ export function classifyRigBindings25D(
           }
         } catch {}
       });
+    } else if (isHairLike && !hasSway && Math.abs(b._sideOffset || 0) < 0.35) {
+      b._partRole = "hair_front";
     } else if (hasSway || /ear|horn|antenn|braid|hair_side|ahoge|top_accessory|forelock/.test(lowerCombined)) {
       b._partRole = "ear_or_horn";
     } else {
@@ -375,6 +584,7 @@ export function compute25DPerspective(opts: Perspective25DOptions): Perspective2
   const pitchRad = (pitch * Math.PI) / 180;
   const sinYaw = Math.sin(yawRad);
   const cosYaw = Math.cos(yawRad);
+  const sinPitch = Math.sin(pitchRad);
   const cosPitch = Math.cos(pitchRad);
 
   let sx = 1;
@@ -390,52 +600,54 @@ export function compute25DPerspective(opts: Perspective25DOptions): Perspective2
 
   if (amt > 0) {
     if (role === "head_root") {
-      // Foreshorten skull width/height around its center pivot without neck-hinged forehead overhang
-      // so horizontal turns stay level and upward/downward pitch is symmetric.
-      sx *= 1 - (1 - cosYaw) * 0.18 * amt;
-      sy *= 1 - (1 - cosPitch) * 0.12 * amt;
-      skewY += -(yaw / 25) * (pitch / 20) * 1.8 * amt;
-      extraTx += -yaw * 0.12 * amt;
+      // Gentle cosine skull foreshortening around center pivot (remembering all DOM children inside
+      // head_root inherit this base scale), without heavy parallelogram shear.
+      sx *= 1 - (1 - cosYaw) * 0.13 * amt;
+      sy *= 1 - (1 - cosPitch) * 0.09 * amt;
+      skewY += -sinYaw * sinPitch * 2.2 * amt;
+      extraTx += -sinYaw * 2.2 * amt;
     } else if (role === "ear_or_horn") {
-      // Anchored at its skull attachment pivot (right/left/bottom/top):
-      // zero extraTx/extraTy so the root stays 100% welded to the head outline,
-      // with far-side horizontal foreshortening on yaw and vertical counter-tilt on pitch.
-      const asymK = side * sinYaw >= 0 ? 0.50 : 0.18;
-      const autoScale = 1 - side * sinYaw * asymK * amt - (1 - cosYaw) * 0.10 * amt;
-      sx *= Math.max(0.55, Math.min(1.20, autoScale));
-      skewY += -side * (pitch / 20) * 3.5 * amt;
-    } else if (role === "face_feature") {
-      // Eyes, brows, cheeks, and standalone mouths sit on the mid-front facial sphere
-      // (between the skull base and the protruding snout/muzzle).
-      extraTx += yaw * 0.068 * 2.2 * amt - side * (1 - cosYaw) * 5.0 * amt;
-      extraTy += pitch * 0.18 * amt - (1 - cosYaw) * 12.0 * amt;
-      const asymK = side * sinYaw >= 0 ? 0.38 : 0.16;
-      const autoScale = 1 - side * sinYaw * asymK * amt - (1 - cosYaw) * 0.10 * amt;
-      sx *= Math.max(0.62, Math.min(1.18, autoScale));
-      sy *= 1 - (1 - cosPitch) * 0.10 * amt;
-      skewY += -(yaw / 25) * (pitch / 20) * 1.5 * amt;
-    } else if (role === "face_dist") {
-      // Protruding [Dist] volume (cow snout/muzzle or robot mouth panel) projects forward in front of
-      // the eye plane, foreshortens around its center pivot without flapping or seesaw-tilting,
-      // and lifts subtly along the curved cheek/jaw contour on high yaw turns.
-      const df = opts.distFactor !== undefined ? opts.distFactor : 0.14;
-      extraTx += yaw * (df * 0.20) * amt;
-      extraTy += pitch * (df * 0.55) * amt - (1 - cosYaw) * 22.0 * amt;
-      const autoScale = 1 - (1 - cosYaw) * 0.20 * amt;
-      sx *= Math.max(0.74, Math.min(1.10, autoScale));
-      sy *= 1 - (1 - cosPitch) * 0.14 * amt;
-    } else if (role === "snout_sub") {
-      // Sub-features on the front tip of a protruding snout/muzzle (e.g. bilateral nostrils):
-      // foreshorten across the curved snout surface without tilting or detaching.
-      extraTx += -side * (1 - cosYaw) * 3.0 * amt;
-      const asymK = side * sinYaw >= 0 ? 0.40 : 0.16;
-      const autoScale = 1 - side * sinYaw * asymK * amt - (1 - cosYaw) * 0.06 * amt;
+      // Welded at its attachment pivot (zero extraTx/extraTy) with differential near/far width compression
+      // and gentle pitch counter-tilt instead of heavy shear.
+      const asymK = side * sinYaw >= 0 ? 0.38 : 0.14;
+      const autoScale = 1 - side * sinYaw * asymK * amt - (1 - cosYaw) * 0.05 * amt;
       sx *= Math.max(0.60, Math.min(1.16, autoScale));
+      skewY += -side * sinPitch * 4.5 * amt;
+    } else if (role === "hair_front") {
+      // Centered bangs foreshorten subtly across the forehead without snout lift or shear.
+      sx *= Math.max(0.80, 1 - (1 - cosYaw) * 0.06 * amt);
+    } else if (role === "face_feature") {
+      // Spherical front-hemisphere wrap: pure horizontal turns stay vertically level (zero upward drift!)
+      // and circular vector eyes keep minimal shear so outlines never warp into parallelograms.
+      const wrapX = opts.bilateralWide ? 1.8 : 3.2;
+      extraTx += sinYaw * wrapX * amt - side * (1 - cosYaw) * 3.8 * amt;
+      extraTy += sinPitch * 2.8 * amt;
+      const asymK = side * sinYaw >= 0 ? 0.32 : 0.12;
+      const centerFore = opts.bilateralWide ? 0.14 : 0.05;
+      const autoScale = 1 - side * sinYaw * asymK * amt - (1 - cosYaw) * centerFore * amt;
+      sx *= Math.max(0.66, Math.min(1.14, autoScale));
+      sy *= 1 - (1 - cosPitch) * 0.06 * amt;
+      skewY += -sinYaw * sinPitch * 1.2 * amt;
+    } else if (role === "face_dist") {
+      // Protruding [Dist] facial plane (snout/muzzle/visor): supplements base [Dist] parallax with
+      // smooth spherical foreshortening and only a subtle ~0.2px jaw-bridge contour (never floating into the eyes).
+      const df = opts.distFactor !== undefined ? opts.distFactor : 0.14;
+      extraTx += sinYaw * (df * 8.0) * amt;
+      extraTy += sinPitch * (df * 10.0) * amt - (1 - cosYaw) * 2.2 * amt;
+      const autoScale = 1 - (1 - cosYaw) * 0.12 * amt;
+      sx *= Math.max(0.78, Math.min(1.08, autoScale));
+      sy *= 1 - (1 - cosPitch) * 0.09 * amt;
+    } else if (role === "snout_sub") {
+      // Sub-features on the front tip of a protruding snout/muzzle (e.g. bilateral nostrils).
+      extraTx += -side * (1 - cosYaw) * 2.5 * amt;
+      const asymK = side * sinYaw >= 0 ? 0.36 : 0.14;
+      const autoScale = 1 - side * sinYaw * asymK * amt - (1 - cosYaw) * 0.04 * amt;
+      sx *= Math.max(0.64, Math.min(1.14, autoScale));
     } else {
-      const asymK = side * sinYaw >= 0 ? 0.35 : 0.18;
-      const autoScale = 1 - side * sinYaw * asymK * amt - (1 - cosYaw) * 0.12 * amt;
-      sx *= Math.max(0.58, Math.min(1.22, autoScale));
-      skewY += -(yaw / 25) * (pitch / 20) * 2.5 * amt;
+      const asymK = side * sinYaw >= 0 ? 0.28 : 0.14;
+      const autoScale = 1 - side * sinYaw * asymK * amt - (1 - cosYaw) * 0.08 * amt;
+      sx *= Math.max(0.64, Math.min(1.16, autoScale));
+      skewY += -sinYaw * sinPitch * 1.8 * amt;
     }
   }
 
@@ -449,12 +661,12 @@ export function compute25DPerspective(opts: Perspective25DOptions): Perspective2
     sx *= Math.max(0.55, Math.min(1.30, pScale));
   }
 
-  if (opts.skewXDeg !== undefined && !isNaN(opts.skewXDeg) && !isNaN(opts.skewXDeg) && opts.skewXDeg !== 0) {
-    skewX += (yaw / 25) * opts.skewXDeg;
+  if (opts.skewXDeg !== undefined && !isNaN(opts.skewXDeg) && opts.skewXDeg !== 0) {
+    skewX += sinYaw * 2.3 * opts.skewXDeg;
   }
 
   if (opts.skewYDeg !== undefined && !isNaN(opts.skewYDeg) && opts.skewYDeg !== 0) {
-    skewY += (pitch / 20) * opts.skewYDeg;
+    skewY += sinPitch * 2.9 * opts.skewYDeg;
   }
 
   return { sx, sy, skewX, skewY, extraTx, extraTy };
@@ -485,4 +697,162 @@ export function formatPivotScaleSkewTransform(
   }
   inner.push(`translate(${(-cx).toFixed(2)}, ${(-cy).toFixed(2)})`);
   return inner.join(" ");
+}
+
+export interface SphericalEyeMetrics {
+  side: "left" | "right";
+  bx: number;
+  by: number;
+  bw: number;
+  bh: number;
+  hasFilledLash?: boolean;
+  wingOuter?: number;
+  wingInner?: number;
+  lashThickness?: number;
+}
+
+export interface SphericalEyePaths {
+  apertureD: string;
+  lashCrescentD: string;
+  lidStrokeD: string;
+  shadowD: string;
+  creaseD: string;
+  bottomLidD: string;
+  yEq: number;
+  yUpperBotApex: number;
+  yLowerApex: number;
+}
+
+/**
+ * Projects upper & lower eyelid circles rotating across a 3D spherical eyeball onto 2D SVG cubic Beziers.
+ * - At closure = 0: the upper lash arches upward (∩) over the upper hemisphere of the eyeball.
+ * - Near closure ~ 0.45: the upper lash flattens as it crosses the eyeball's widest front equator.
+ * - For partial closure 0.48..0.95: while the eye is still partially open above the lower lid,
+ *   the upper lash's bottom curve reverses concavity into a downward convex curve (∪) hugging the
+ *   lower hemisphere of the spherical eyeball, clipping the top of the iris cleanly behind it.
+ */
+export function computeSphericalEyePaths(
+  metrics: SphericalEyeMetrics,
+  closure: number,
+  squint: number = 0
+): SphericalEyePaths {
+  const c = Math.max(0, Math.min(1, isNaN(closure) ? 0 : closure));
+  const q = Math.max(0, Math.min(1, isNaN(squint) ? 0 : squint));
+  const { side, bx, by, bw, bh } = metrics;
+  const hasFilledLash = Boolean(metrics.hasFilledLash);
+  const wingOuter = metrics.wingOuter !== undefined ? metrics.wingOuter : bw * 0.045;
+  const wingInner = metrics.wingInner !== undefined ? metrics.wingInner : bw * 0.015;
+  const lashThick = metrics.lashThickness !== undefined ? metrics.lashThickness : Math.max(3.5, bh * 0.155);
+
+  const dir = side === "left" ? 1 : -1;
+  const xOuterBase = side === "left" ? bx : bx + bw;
+  const xInnerBase = side === "left" ? bx + bw : bx;
+
+  // Subtle horizontal cornea wrap as the eyelid margin sweeps across the front bulge of the sphere
+  const corneaBulge = Math.sin(Math.PI * c) * (bw * 0.018);
+  const xOuter = xOuterBase - dir * corneaBulge;
+  const xInner = xInnerBase + dir * (corneaBulge * 0.5);
+  const W = Math.abs(xInner - xOuter);
+
+  const yEqBase = by + bh * 0.548;
+  const yOuter = yEqBase + bh * 0.042 * c - bh * 0.02 * q;
+  const yInner = by + bh * 0.535 + bh * 0.015 * c - bh * 0.015 * q;
+  const yEq = 0.5 * (yOuter + yInner);
+
+  // Lower lid apex: rises on Duchenne smile/squint and meets the descending upper lid near full closure
+  const yBotOpen = by + bh;
+  const yClosedApex = yEq + (yBotOpen - yEqBase) * 0.68;
+  const squintLift = q * (yBotOpen - yEqBase) * 0.42;
+  const closeLift = Math.pow(c, 2.0) * Math.max(0, yBotOpen - squintLift - yClosedApex);
+  const yLowerApex = yBotOpen - squintLift - closeLift;
+
+  // Spherical latitude sweep from +48 deg (upper hemisphere) through 0 deg (equator) to -48 deg (lower hemisphere)
+  const phi0 = (48 * Math.PI) / 180;
+  const phi1 = (-48 * Math.PI) / 180;
+  const phi = phi0 + (phi1 - phi0) * c;
+  const u = (Math.sin(phi0) - Math.sin(phi)) / (Math.sin(phi0) - Math.sin(phi1));
+
+  const yLashBotOpen = hasFilledLash ? by + bh * 0.115 : by + bh * 0.02;
+  const yUpperBotApex = Math.min(yLowerApex, yLashBotOpen + (yLowerApex - yLashBotOpen) * u);
+
+  // Exact cubic Bezier midpoint control offset: B(0.5) = yEq + 0.75 * dyCtrl => dyCtrl = (4/3)*(yApex - yEq)
+  const dyLow = (4 / 3) * (yLowerApex - yEq);
+  const dyUpBot = (4 / 3) * (yUpperBotApex - yEq);
+
+  const curThick = lashThick * (1.0 - 0.28 * c);
+  const yApertureTopApex = Math.min(
+    yLowerApex,
+    hasFilledLash ? yUpperBotApex - curThick * 0.42 : yUpperBotApex
+  );
+  const dyApTop = (4 / 3) * (yApertureTopApex - yEq);
+
+  const hOuter = 0.13 + 0.12 * c;
+  const hInner = 0.87 - 0.13 * c;
+  const xC1 = xOuter + dir * hOuter * W;
+  const xC2 = xOuter + dir * hInner * W;
+  const f = (n: number) => n.toFixed(2);
+
+  const apertureD =
+    `M${f(xOuter)} ${f(yOuter)} ` +
+    `C${f(xC1)} ${f(yOuter + dyApTop * 0.96)} ${f(xC2)} ${f(yInner + dyApTop * 1.02)} ${f(xInner)} ${f(yInner)} ` +
+    `C${f(xC2)} ${f(yInner + dyLow * 1.02)} ${f(xC1)} ${f(yOuter + dyLow * 0.96)} ${f(xOuter)} ${f(yOuter)} Z`;
+
+  const xLashOuter = xOuter - dir * wingOuter;
+  const yLashOuter = yOuter + 0.5 - 1.2 * c;
+  const xLashInner = xInner + dir * wingInner;
+  const yLashInner = yInner - 0.4;
+  const xLashBotOuter = xOuter - dir * (wingOuter * 0.35);
+  const yLashBotOuter = yOuter + 0.9;
+
+  const yUpperTopApex = yUpperBotApex - curThick;
+  const dyUpTop = (4 / 3) * (yUpperTopApex - yEq);
+  const lashSpan = Math.abs(xLashInner - xLashOuter);
+  const xLC1 = xLashOuter + dir * (hOuter + 0.02) * lashSpan;
+  const xLC2 = xLashOuter + dir * (hInner - 0.02) * lashSpan;
+
+  const lashCrescentD =
+    `M${f(xLashOuter)} ${f(yLashOuter)} ` +
+    `C${f(xLC1)} ${f(yLashOuter + dyUpTop * 0.96)} ${f(xLC2)} ${f(yLashInner + dyUpTop * 1.02)} ${f(xLashInner)} ${f(yLashInner)} ` +
+    `C${f(xC2)} ${f(yInner + dyUpBot * 1.02)} ${f(xC1)} ${f(yOuter + dyUpBot * 0.96)} ${f(xLashBotOuter)} ${f(yLashBotOuter)} Z`;
+
+  const lidStrokeD =
+    `M${f(xLashOuter)} ${f(yLashOuter)} ` +
+    `C${f(xC1)} ${f(yOuter + dyUpBot * 0.98)} ${f(xC2)} ${f(yInner + dyUpBot * 1.02)} ${f(xLashInner)} ${f(yLashInner)}`;
+
+  const shadowBand = bh * 0.14 * (1.0 - 0.45 * c);
+  const yShadowBotApex = Math.min(yLowerApex, yUpperBotApex + shadowBand);
+  const dyShadowBot = (4 / 3) * (yShadowBotApex - yEq);
+  const shadowD =
+    `M${f(xOuter)} ${f(yOuter)} ` +
+    `C${f(xC1)} ${f(yOuter + dyApTop * 0.96)} ${f(xC2)} ${f(yInner + dyApTop * 1.02)} ${f(xInner)} ${f(yInner)} ` +
+    `C${f(xC2)} ${f(yInner + dyShadowBot * 1.02)} ${f(xC1)} ${f(yOuter + dyShadowBot * 0.96)} ${f(xOuter)} ${f(yOuter)} Z`;
+
+  const xCreaseOuter = xOuter + dir * 0.09 * W;
+  const xCreaseInner = xInner - dir * 0.06 * W;
+  const yCreaseEnds = by - bh * 0.13 + bh * 0.54 * c;
+  const yCreaseApex = yUpperTopApex - bh * (0.21 - 0.12 * c);
+  const dyCrease = (4 / 3) * (yCreaseApex - yCreaseEnds);
+  const creaseD =
+    `M${f(xCreaseOuter)} ${f(yCreaseEnds)} ` +
+    `C${f(xOuter + dir * 0.30 * W)} ${f(yCreaseEnds + dyCrease)} ${f(xOuter + dir * 0.68 * W)} ${f(yCreaseEnds + dyCrease)} ${f(xCreaseInner)} ${f(yCreaseEnds + 0.6)}`;
+
+  const xBotOuter = xOuter + dir * 0.18 * W;
+  const xBotInner = xInner - dir * 0.15 * W;
+  const yBotEnds = yLowerApex - bh * 0.04 * (1.0 - c);
+  const dyBotStroke = (4 / 3) * (yLowerApex + 0.8 - yBotEnds);
+  const bottomLidD =
+    `M${f(xBotOuter)} ${f(yBotEnds)} ` +
+    `C${f(xOuter + dir * 0.38 * W)} ${f(yBotEnds + dyBotStroke)} ${f(xOuter + dir * 0.64 * W)} ${f(yBotEnds + dyBotStroke)} ${f(xBotInner)} ${f(yBotEnds - 1.2)}`;
+
+  return {
+    apertureD,
+    lashCrescentD,
+    lidStrokeD,
+    shadowD,
+    creaseD,
+    bottomLidD,
+    yEq,
+    yUpperBotApex,
+    yLowerApex,
+  };
 }

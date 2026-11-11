@@ -22,7 +22,8 @@ import {
   analyzeBeepBlinkStep,
   analyzeHeadTurnStep,
   analyzeVoiceAndSmileStep,
-  buildCalibrationProfile,
+  mergeGuidedCalibrationIntoSettings,
+  formatCalibrationProfileBadge,
   fuseBlinkScoreClient,
   remapBlinkClient,
   extractRawFrownClient,
@@ -171,21 +172,25 @@ const checkboxWinkIsBlink = (document.getElementById("checkbox-wink-is-blink") |
 const checkboxStabilizeBlink = document.getElementById("checkbox-stabilize-blink") as HTMLInputElement | null;
 const sliderBlinkMaxYaw = document.getElementById("slider-blink-max-yaw") as HTMLInputElement | null;
 const valBlinkMaxYaw = document.getElementById("val-blink-max-yaw") as HTMLElement | null;
-const checkboxAutoBlink = document.getElementById("check-auto-blink") as HTMLInputElement | null;
+const checkboxAutoBlink = (document.getElementById("checkbox-auto-blink") || document.getElementById("check-auto-blink")) as HTMLInputElement | null;
 const selectAutoBlinkMode = document.getElementById("select-auto-blink-mode") as HTMLSelectElement | null;
 const sliderAutoBlinkInterval = document.getElementById("slider-auto-blink-interval") as HTMLInputElement | null;
 const valAutoBlinkInterval = document.getElementById("val-auto-blink-interval") as HTMLElement | null;
-const checkboxAutoGaze = document.getElementById("check-auto-gaze") as HTMLInputElement | null;
+const checkboxAutoGaze = (document.getElementById("checkbox-auto-gaze") || document.getElementById("check-auto-gaze")) as HTMLInputElement | null;
 const selectAutoGazeMode = document.getElementById("select-auto-gaze-mode") as HTMLSelectElement | null;
 const sliderAutoGazeRange = document.getElementById("slider-auto-gaze-range") as HTMLInputElement | null;
 const valAutoGazeRange = document.getElementById("val-auto-gaze-range") as HTMLElement | null;
-const checkboxAutoTilt = document.getElementById("check-auto-tilt") as HTMLInputElement | null;
+const checkboxAutoTilt = (document.getElementById("checkbox-auto-tilt") || document.getElementById("check-auto-tilt")) as HTMLInputElement | null;
 const selectAutoTiltMode = document.getElementById("select-auto-tilt-mode") as HTMLSelectElement | null;
 const sliderAutoTiltAmount = document.getElementById("slider-auto-tilt-amount") as HTMLInputElement | null;
 const valAutoTiltAmount = document.getElementById("val-auto-tilt-amount") as HTMLElement | null;
-const checkboxPhysicsEnabled = document.getElementById("check-physics-enabled") as HTMLInputElement | null;
+const checkboxPhysicsEnabled = (document.getElementById("checkbox-physics-enabled") || document.getElementById("check-physics-enabled")) as HTMLInputElement | null;
 const sliderPhysicsAmount = document.getElementById("slider-physics-amount") as HTMLInputElement | null;
 const valPhysicsAmount = document.getElementById("val-physics-amount") as HTMLElement | null;
+
+const calibrationProfileBar = document.getElementById("calibration-profile-bar") as HTMLElement | null;
+const calibrationProfileSummary = document.getElementById("calibration-profile-summary") as HTMLElement | null;
+const btnClearCalibration = document.getElementById("btn-clear-calibration") as HTMLButtonElement | null;
 
 const sliderBlinkThresholdL = document.getElementById("slider-blink-threshold-l") as HTMLInputElement | null;
 const sliderBlinkThresholdR = document.getElementById("slider-blink-threshold-r") as HTMLInputElement | null;
@@ -251,6 +256,7 @@ let freqDataArray: Uint8Array | null = null;
 let rmsHistory: number[] = [];
 let micRunning = false;
 let smoothedAudioVol = 0;
+let latestLocalAudioState: AudioState | null = null;
 const gaugeVoicePitch = document.getElementById("gauge-voice-pitch") as HTMLElement | null;
 const valVoiceViseme = document.getElementById("val-voice-viseme") as HTMLElement | null;
 
@@ -502,6 +508,7 @@ function stopMic() {
   freqDataArray = null;
   rmsHistory = [];
   smoothedAudioVol = 0;
+  latestLocalAudioState = null;
 
   if (btnToggleMic) {
     btnToggleMic.textContent = "Start Mic";
@@ -520,6 +527,7 @@ function stopMic() {
 
 function sampleAudio(opticalHints?: OpticalVisemeHints): AudioState | null {
   if (!micRunning || !analyserNode || !audioDataArray) {
+    latestLocalAudioState = null;
     return null;
   }
   analyserNode.getFloatTimeDomainData(audioDataArray as any);
@@ -579,7 +587,7 @@ function sampleAudio(opticalHints?: OpticalVisemeHints): AudioState | null {
     opticalHints?.smile || 0
   );
 
-  return {
+  const result: AudioState = {
     active: true,
     volume: smoothedAudioVol,
     isSpeaking,
@@ -596,6 +604,8 @@ function sampleAudio(opticalHints?: OpticalVisemeHints): AudioState | null {
     isShouting,
     isLaughing,
   };
+  latestLocalAudioState = result;
+  return result;
 }
 
 function updateAudioUI(audioState: AudioState | null) {
@@ -674,6 +684,29 @@ function processCameraOffFrame(renderUI = true) {
   if (renderUI && audioState) {
     updateAudioUI(audioState);
   }
+  if (audioState && performance.now() - lastBroadcastSampleTime > 650) {
+    const calSample: CalibrationSample = {
+      timestamp: now,
+      present: false,
+      yaw: 0,
+      pitch: 0,
+      roll: 0,
+      x: 0,
+      y: 0,
+      z: 0,
+      blendshapes: {},
+      audioVolume: audioState.volume || 0,
+      audioPitchHz: audioState.pitchHz || 0,
+      audioF1Hz: audioState.f1Hz || 0,
+      audioF2Hz: audioState.f2Hz || 0,
+    };
+    ingestCalibrationSample(calSample);
+    if (calibrationChannel && !isCalibratePopout) {
+      try {
+        calibrationChannel.postMessage({ type: "sample", sample: calSample });
+      } catch {}
+    }
+  }
   if (isSessionActive && socket && socket.readyState === WebSocket.OPEN) {
     const frame = {
       timestamp: now,
@@ -716,7 +749,25 @@ function connectWebSocket() {
       const msg = JSON.parse(event.data);
       if (msg.type === "calibrated") {
         console.log("[Studio Tracker] Calibration confirmed by server.");
+        if (msg.settings) {
+          activeSettings = msg.settings;
+          syncSettingsToUI(activeSettings);
+          broadcastSettingsSync(activeSettings!, false);
+        }
         showCalibratedFlash();
+      } else if (msg.type === "calibration_reset") {
+        if (msg.settings) {
+          activeSettings = msg.settings;
+          syncSettingsToUI(activeSettings);
+          broadcastSettingsSync(activeSettings!, false);
+        }
+        if (saveStatus) {
+          saveStatus.textContent = "✓ Calibration Cleared";
+          saveStatus.style.opacity = "1";
+          setTimeout(() => {
+            saveStatus.style.opacity = "0";
+          }, 1500);
+        }
       } else if (msg.type === "expression_update") {
         activeExpressions = msg.expressions || {};
         updateExpressionButtonsUI();
@@ -1883,7 +1934,26 @@ function syncSettingsToUI(s: SettingsPayload | null) {
       sliderBounceAmount.value = String(a.bounceAmount !== undefined ? a.bounceAmount : 1.0);
   }
 
+  updateCalibrationProfileBar(s.tracking?.calibration);
   updateSliderLabels();
+}
+
+function updateCalibrationProfileBar(cal?: CalibrationProfile | null) {
+  if (!calibrationProfileSummary) return;
+  const badge = formatCalibrationProfileBadge(cal);
+  calibrationProfileSummary.textContent = badge.text;
+  calibrationProfileSummary.style.color = badge.calibrated ? "#4ade80" : "var(--text-muted)";
+  if (calibrationProfileBar) {
+    calibrationProfileBar.style.borderColor = badge.calibrated
+      ? "rgba(74, 222, 128, 0.35)"
+      : "rgba(148, 163, 184, 0.16)";
+    calibrationProfileBar.style.background = badge.calibrated
+      ? "rgba(20, 83, 45, 0.25)"
+      : "rgba(15, 23, 42, 0.55)";
+  }
+  if (btnClearCalibration) {
+    btnClearCalibration.style.display = badge.calibrated ? "inline-block" : "none";
+  }
 }
 
 function updateSliderLabels() {
@@ -1915,10 +1985,14 @@ function updateSliderLabels() {
     valEyeGain.textContent = `${parseFloat(sliderEyeGain.value).toFixed(1)}x`;
   if (valBrowGain && sliderBrowGain)
     valBrowGain.textContent = `${parseFloat(sliderBrowGain.value).toFixed(1)}x`;
-  if (valYawMultiplier && sliderYawMultiplier)
-    valYawMultiplier.textContent = `${parseFloat(sliderYawMultiplier.value).toFixed(1)}x`;
-  if (valPitchMultiplier && sliderPitchMultiplier)
-    valPitchMultiplier.textContent = `${parseFloat(sliderPitchMultiplier.value).toFixed(1)}x`;
+  if (valYawMultiplier && sliderYawMultiplier) {
+    const yv = parseFloat(sliderYawMultiplier.value);
+    valYawMultiplier.textContent = `${Math.round(yv * 100) % 10 === 0 ? yv.toFixed(1) : yv.toFixed(2)}x`;
+  }
+  if (valPitchMultiplier && sliderPitchMultiplier) {
+    const pv = parseFloat(sliderPitchMultiplier.value);
+    valPitchMultiplier.textContent = `${Math.round(pv * 100) % 10 === 0 ? pv.toFixed(1) : pv.toFixed(2)}x`;
+  }
   if (valDepthZoom && sliderDepthZoom)
     valDepthZoom.textContent = `${parseFloat(sliderDepthZoom.value).toFixed(2)}x`;
   if (valPerspectiveAmount && sliderPerspectiveAmount)
@@ -1943,8 +2017,10 @@ function updateSliderLabels() {
 
   if (valMicGain && sliderMicGain)
     valMicGain.textContent = `${parseFloat(sliderMicGain.value).toFixed(1)}x`;
-  if (valNoiseGate && sliderNoiseGate)
-    valNoiseGate.textContent = parseFloat(sliderNoiseGate.value).toFixed(2);
+  if (valNoiseGate && sliderNoiseGate) {
+    const ng = parseFloat(sliderNoiseGate.value);
+    valNoiseGate.textContent = Math.round(ng * 1000) % 10 === 0 ? ng.toFixed(2) : ng.toFixed(3);
+  }
   if (valDecaySmooth && sliderDecaySmooth)
     valDecaySmooth.textContent = parseFloat(sliderDecaySmooth.value).toFixed(2);
   if (valBounceAmount && sliderBounceAmount)
@@ -1998,8 +2074,8 @@ function collectSettingsFromUI(): SettingsPayload {
       ),
       yawMultiplier: parseFloat(sliderYawMultiplier?.value || "1.0"),
       pitchMultiplier: parseFloat(sliderPitchMultiplier?.value || "1.0"),
-      rollMultiplier: 1.0,
-      poseSmoothing: 1.0,
+      rollMultiplier: activeSettings?.tracking?.rollMultiplier ?? 1.0,
+      poseSmoothing: activeSettings?.tracking?.poseSmoothing ?? 1.0,
       depthZoomAmount: parseFloat(
         sliderDepthZoom?.value !== undefined ? sliderDepthZoom.value : "0.25"
       ),
@@ -2089,6 +2165,50 @@ if (settingsModeSelect) settingsModeSelect.addEventListener("change", onModeChan
 if (btnSaveSettings) {
   btnSaveSettings.addEventListener("click", () => {
     debouncedSaveSettings(collectSettingsFromUI());
+  });
+}
+
+if (btnClearCalibration) {
+  btnClearCalibration.addEventListener("click", async () => {
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: "reset_calibration" }));
+      return;
+    }
+    const current = collectSettingsFromUI();
+    current.tracking.calibration = {
+      calibrated: false,
+      neutralYaw: 0,
+      neutralPitch: 0,
+      neutralRoll: 0,
+      neutralX: 0,
+      neutralY: 0,
+      neutralZ: 0,
+      neutralEyeX: 0,
+      neutralEyeY: 0,
+      neutralSmile: 0,
+      neutralMouth: 0,
+      neutralBrowL: 0,
+      neutralBrowR: 0,
+      neutralPucker: 0,
+      neutralFrown: 0,
+      neutralCheekPuff: 0,
+      neutralNoseSneer: 0,
+      neutralJawX: 0,
+      neutralSquintL: 0,
+      neutralSquintR: 0,
+      neutralPitchHz: 165,
+      blinkOpenL: 0,
+      blinkOpenR: 0,
+      blinkClosedL: 1.0,
+      blinkClosedR: 1.0,
+      glareAssist: false,
+      smileWeightL: 0.5,
+      smileWeightR: 0.5,
+    };
+    activeSettings = current;
+    syncSettingsToUI(activeSettings);
+    broadcastSettingsSync(activeSettings, false);
+    debouncedSaveSettings(activeSettings);
   });
 }
 
@@ -2296,19 +2416,28 @@ function reloadAvatarFrame() {
   }
 }
 
+function formatBuiltinDisplayLabel(fileOrKey: string): string {
+  if (fileOrKey && fileOrKey.toLowerCase().startsWith("@default~")) {
+    return `${fileOrKey.slice("@default~".length)} (default)`;
+  }
+  return fileOrKey;
+}
+
 async function loadAvatars() {
   if (!avatarSelect) return;
   try {
     const res = await fetch(`/api/avatars?t=${Date.now()}`);
     if (!res.ok) return;
     const data = await res.json();
-    const current = data.currentAvatar || "";
-    const avatars = (data.avatars || []).filter(
-      (av: string) => !av.toLowerCase().startsWith("accessories/")
-    );
+    const current: string = data.currentAvatar || "";
+    const options: Array<{ value: string; label: string; builtin?: boolean }> = Array.isArray(data.options)
+      ? data.options.filter((o: any) => o && typeof o.value === "string" && !o.value.toLowerCase().startsWith("accessories/"))
+      : (data.avatars || [])
+          .filter((av: string) => !av.toLowerCase().startsWith("accessories/"))
+          .map((av: string) => ({ value: av, label: formatBuiltinDisplayLabel(av), builtin: av.toLowerCase().startsWith("@default~") }));
 
     avatarSelect.innerHTML = "";
-    if (avatars.length === 0) {
+    if (options.length === 0) {
       const opt = document.createElement("option");
       opt.value = "";
       opt.textContent = "No .svg files found in directory";
@@ -2316,11 +2445,14 @@ async function loadAvatars() {
       return;
     }
 
-    avatars.forEach((av: string) => {
+    const hasExactMatch = options.some((item) => item.value === current);
+    const fallbackBuiltinValue = !hasExactMatch && current ? `@default~${current}` : "";
+
+    options.forEach((item) => {
       const opt = document.createElement("option");
-      opt.value = av;
-      opt.textContent = av;
-      if (av === current) {
+      opt.value = item.value;
+      opt.textContent = item.label || formatBuiltinDisplayLabel(item.value);
+      if (item.value === current || (fallbackBuiltinValue && item.value === fallbackBuiltinValue)) {
         opt.selected = true;
       }
       avatarSelect.appendChild(opt);
@@ -2369,6 +2501,7 @@ if (btnRefreshAvatars) {
 
 // Modular Accessories Closet Manager
 let availableAccessoryFiles: string[] = [];
+let availableAccessoryOptions: Array<{ file: string; label: string; builtin?: boolean }> = [];
 let configuredAccessories: AccessoryConfig[] = [];
 let accessoryFileExpressions: Record<string, string[]> = {};
 const accessoryDebounceMap = new Map<string, any>();
@@ -2448,6 +2581,13 @@ async function loadAccessories() {
     if (!res.ok) return;
     const data = await res.json();
     availableAccessoryFiles = data.availableFiles || [];
+    availableAccessoryOptions = Array.isArray(data.options)
+      ? data.options
+      : availableAccessoryFiles.map((f) => ({
+          file: f,
+          label: formatBuiltinDisplayLabel(f),
+          builtin: f.toLowerCase().startsWith("@default~"),
+        }));
     configuredAccessories = data.accessories || [];
     accessoryFileExpressions = data.fileExpressions || {};
     renderAccessoriesUI();
@@ -2482,22 +2622,32 @@ function renderAccessoriesUI() {
   renderQuickAccessoriesBar();
 
   if (availableAccessoriesChipsEl) {
+    const chipItems =
+      availableAccessoryOptions.length > 0
+        ? availableAccessoryOptions
+        : availableAccessoryFiles.map((f) => ({ file: f, label: formatBuiltinDisplayLabel(f) }));
     const currentChipsKey = availableAccessoriesChipsEl.dataset.files || "";
-    const newChipsKey = availableAccessoryFiles.join(",");
+    const newChipsKey = chipItems.map((o) => `${o.file}:${o.label}`).join(",");
     if (currentChipsKey !== newChipsKey) {
       availableAccessoriesChipsEl.dataset.files = newChipsKey;
       availableAccessoriesChipsEl.innerHTML = "";
-      if (availableAccessoryFiles.length === 0) {
+      if (chipItems.length === 0) {
         availableAccessoriesChipsEl.innerHTML =
           '<span style="font-size: 11px; color: var(--text-muted);">No .svg files in avatar accessories/ folder</span>';
       } else {
-        availableAccessoryFiles.forEach((file) => {
+        chipItems.forEach((item) => {
           const chip = document.createElement("button");
           chip.className = "acc-chip";
-          chip.title = `Add ${file} to avatar`;
-          chip.innerHTML = `<span>+</span> <span>${file}</span>`;
+          chip.title = `Add ${item.label} to avatar`;
+          const plus = document.createElement("span");
+          plus.textContent = "+";
+          const txt = document.createElement("span");
+          txt.textContent = item.label;
+          chip.appendChild(plus);
+          chip.appendChild(document.createTextNode(" "));
+          chip.appendChild(txt);
           chip.addEventListener("click", () => {
-            equipNewAccessory(file);
+            equipNewAccessory(item.file);
           });
           availableAccessoriesChipsEl.appendChild(chip);
         });
@@ -2534,8 +2684,9 @@ function renderAccessoriesUI() {
     let card = accessoryListEl!.querySelector<HTMLElement>(
       `.accessory-card[data-acc-id="${CSS.escape(acc.id)}"]`
     );
+    const displayFile = formatBuiltinDisplayLabel(acc.file);
     const exprText = acc.expression ? ` • Trigger: ${acc.expression}` : "";
-    const metaText = `${acc.file} • ${acc.target || "layer_head"}${exprText}`;
+    const metaText = `${displayFile} • ${acc.target || "layer_head"}${exprText}`;
 
     if (card) {
       const meta = card.querySelector(".accessory-meta");
@@ -2560,11 +2711,11 @@ function renderAccessoriesUI() {
 
     const title = document.createElement("div");
     title.className = "accessory-title";
-    title.textContent = acc.name || acc.file;
+    title.textContent = acc.name || displayFile;
 
     const meta = document.createElement("div");
     meta.className = "accessory-meta";
-    meta.textContent = `${acc.file} • ${acc.target || "layer_head"}`;
+    meta.textContent = metaText;
 
     info.appendChild(title);
     info.appendChild(meta);
@@ -2675,7 +2826,12 @@ function renderModalDiscoveredAccessoriesChips() {
   if (!modalDiscoveredAccessoriesChipsEl) return;
   modalDiscoveredAccessoriesChipsEl.innerHTML = "";
 
-  if (availableAccessoryFiles.length === 0) {
+  const chipItems =
+    availableAccessoryOptions.length > 0
+      ? availableAccessoryOptions
+      : availableAccessoryFiles.map((f) => ({ file: f, label: formatBuiltinDisplayLabel(f) }));
+
+  if (chipItems.length === 0) {
     modalDiscoveredAccessoriesChipsEl.innerHTML =
       '<span style="font-size: 11px; color: var(--text-muted);">No .svg files found in accessories directory.</span>';
     return;
@@ -2683,7 +2839,9 @@ function renderModalDiscoveredAccessoriesChips() {
 
   const activeAcc = getActiveModalAcc();
 
-  availableAccessoryFiles.forEach((file) => {
+  chipItems.forEach((item) => {
+    const file = item.file;
+    const label = item.label || formatBuiltinDisplayLabel(file);
     const isEquipped = configuredAccessories.some((a) => a.file === file);
     const isSelected = activeAcc && activeAcc.file === file;
     const chip = document.createElement("button");
@@ -2694,9 +2852,15 @@ function renderModalDiscoveredAccessoriesChips() {
     chip.style.alignItems = "center";
     chip.style.gap = "5px";
 
+    const mark = document.createElement("span");
+    mark.style.fontWeight = "bold";
+    const lblSpan = document.createElement("span");
+    lblSpan.textContent = label;
+
     if (isEquipped) {
-      chip.title = `${file} is equipped. Click to select & adjust in Dressing Room.`;
-      chip.innerHTML = `<span style="color: var(--success); font-weight: bold;">✓</span> <span>${file}</span>`;
+      chip.title = `${label} is equipped. Click to select & adjust in Dressing Room.`;
+      mark.style.color = "var(--success)";
+      mark.textContent = "✓";
       chip.addEventListener("click", () => {
         const acc = configuredAccessories.find((a) => a.file === file);
         if (acc) {
@@ -2708,13 +2872,16 @@ function renderModalDiscoveredAccessoriesChips() {
         }
       });
     } else {
-      chip.title = `Click to equip ${file} to avatar`;
-      chip.innerHTML = `<span style="color: var(--accent); font-weight: bold;">+</span> <span>${file}</span>`;
+      chip.title = `Click to equip ${label} to avatar`;
+      mark.style.color = "var(--accent)";
+      mark.textContent = "+";
       chip.addEventListener("click", async () => {
         await equipNewAccessory(file);
       });
     }
 
+    chip.appendChild(mark);
+    chip.appendChild(lblSpan);
     modalDiscoveredAccessoriesChipsEl.appendChild(chip);
   });
 }
@@ -2733,11 +2900,14 @@ if (modalBtnRefreshAccessories) {
 }
 
 async function equipNewAccessory(filename: string) {
-  const baseName = filename.replace(/\.svg$/i, "");
+  const isBuiltin = filename.toLowerCase().startsWith("@default~");
+  const rawName = isBuiltin ? filename.slice("@default~".length) : filename;
+  const baseName = rawName.replace(/\.svg$/i, "");
   const cleanId = baseName.toLowerCase().replace(/[^a-z0-9_]/g, "_");
   const uniqueId = `${cleanId}_${Date.now().toString(36).slice(-4)}`;
 
-  const displayName = baseName.replace(/[_-]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  const prettyBase = baseName.replace(/[_-]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  const displayName = isBuiltin ? `${prettyBase} (default)` : prettyBase;
 
   const defaultExprs = accessoryFileExpressions[filename] || [];
   const initialExpr = defaultExprs.length > 0 ? defaultExprs[0] : "";
@@ -3614,6 +3784,8 @@ const calActionStatus = document.getElementById("cal-action-status") as HTMLElem
 const btnCalSpaceNext = document.getElementById("btn-cal-space-next") as HTMLButtonElement | null;
 const calStepProgress = document.getElementById("cal-step-progress") as HTMLElement | null;
 const calCardSummary = document.getElementById("cal-card-summary") as HTMLElement | null;
+const calSumTitle = document.getElementById("cal-sum-title") as HTMLElement | null;
+const calSumSubtitle = document.getElementById("cal-sum-subtitle") as HTMLElement | null;
 const calSumBlinkRange = document.getElementById("cal-sum-blink-range") as HTMLElement | null;
 const calSumGlare = document.getElementById("cal-sum-glare") as HTMLElement | null;
 const calSumYawCutoff = document.getElementById("cal-sum-yaw-cutoff") as HTMLElement | null;
@@ -3636,8 +3808,25 @@ let step3Samples: CalibrationSample[] = [];
 let step4Samples: CalibrationSample[] = [];
 
 function ingestCalibrationSample(sample: CalibrationSample) {
+  let audioVolume = sample.audioVolume || 0;
+  let audioPitchHz = sample.audioPitchHz || 0;
+  let audioF1Hz = sample.audioF1Hz || 0;
+  let audioF2Hz = sample.audioF2Hz || 0;
+  if (audioVolume <= 0 && micRunning) {
+    const localAudio = latestLocalAudioState || sampleAudio();
+    if (localAudio) {
+      audioVolume = localAudio.volume || 0;
+      audioPitchHz = localAudio.pitchHz || 0;
+      audioF1Hz = localAudio.f1Hz || 0;
+      audioF2Hz = localAudio.f2Hz || 0;
+    }
+  }
   const stamped: CalibrationSample = {
     ...sample,
+    audioVolume,
+    audioPitchHz,
+    audioF1Hz,
+    audioF2Hz,
     vowelCue: sample.vowelCue || currentVowelCue,
     timestamp: performance.now(),
   };
@@ -3654,16 +3843,16 @@ function ingestCalibrationSample(sample: CalibrationSample) {
 
   if (guidedCalOverlay && guidedCalOverlay.style.display !== "none") {
     if (calPillFace) {
-      if (sample.present) {
+      if (stamped.present) {
         const bL = fuseBlinkScoreClient(
-          sample.blendshapes.eyeBlinkLeft || 0,
-          sample.blendshapes.earBlinkLeft || 0
+          stamped.blendshapes.eyeBlinkLeft || 0,
+          stamped.blendshapes.earBlinkLeft || 0
         );
         const bR = fuseBlinkScoreClient(
-          sample.blendshapes.eyeBlinkRight || 0,
-          sample.blendshapes.earBlinkRight || 0
+          stamped.blendshapes.eyeBlinkRight || 0,
+          stamped.blendshapes.earBlinkRight || 0
         );
-        calPillFace.textContent = `📷 Face: Ready (Blink L ${(bL * 100).toFixed(0)}% · R ${(bR * 100).toFixed(0)}% | Yaw ${sample.yaw > 0 ? "+" : ""}${sample.yaw.toFixed(0)}°)`;
+        calPillFace.textContent = `📷 Face: Ready (Blink L ${(bL * 100).toFixed(0)}% · R ${(bR * 100).toFixed(0)}% | Yaw ${stamped.yaw > 0 ? "+" : ""}${stamped.yaw.toFixed(0)}°)`;
         calPillFace.className = "cal-pill ok";
       } else if (wizardStep === "step3_turn") {
         calPillFace.textContent = "📷 Face: Extreme Turn Held ✓";
@@ -3674,7 +3863,7 @@ function ingestCalibrationSample(sample: CalibrationSample) {
       }
     }
     if (calPillMic) {
-      const micPct = Math.min(100, Math.round((sample.audioVolume || 0) * 150));
+      const micPct = Math.min(100, Math.round((stamped.audioVolume || 0) * 150));
       calPillMic.textContent = `🎙️ Mic: ${micPct}%`;
       calPillMic.className = micPct > 4 ? "cal-pill ok" : "cal-pill";
     }
@@ -3691,7 +3880,15 @@ if (calibrationChannel) {
     } else if (data.type === "calibrated_settings" && data.settings) {
       activeSettings = data.settings;
       syncSettingsToUI(activeSettings);
+      broadcastSettingsSync(activeSettings!, false);
       showCalibratedFlash();
+      if (saveStatus) {
+        saveStatus.textContent = "✓ Guided Setup Saved!";
+        saveStatus.style.opacity = "1";
+        setTimeout(() => {
+          saveStatus.style.opacity = "0";
+        }, 2000);
+      }
     }
   };
 }
@@ -3980,20 +4177,33 @@ async function runGuidedCalibrationSequence(requestFullscreenFirst = false) {
   }
 
   const ctx = getOrCreateAudioContext();
-  if (performance.now() - lastBroadcastSampleTime > 650) {
-    if (!webcamRunning && isCameraAllowedInMode(getCurrentMode())) {
+  const currentMode = getCurrentMode();
+  if (performance.now() - lastBroadcastSampleTime > 650 && isCameraAllowedInMode(currentMode)) {
+    if (!faceLandmarker) {
+      const waitDeadline = performance.now() + 4000;
+      while (!faceLandmarker && performance.now() < waitDeadline) {
+        if (calPillFace) {
+          calPillFace.textContent = "📷 Face: Loading AI model...";
+          calPillFace.className = "cal-pill warn";
+        }
+        await new Promise((r) => setTimeout(r, 100));
+        if (performance.now() - lastBroadcastSampleTime <= 650) break;
+      }
+    }
+    if (performance.now() - lastBroadcastSampleTime > 650 && !webcamRunning) {
       try {
         await startCamera();
       } catch (e) {
         console.warn("[Studio Calibration] Could not start camera:", e);
       }
     }
-    if (!micRunning) {
-      try {
-        await startMic();
-      } catch (e) {
-        console.warn("[Studio Calibration] Could not start mic:", e);
-      }
+  }
+  const hasIncomingAudio = Boolean(latestCalSample && (latestCalSample.audioVolume || 0) > 0.0005);
+  if (!micRunning && currentMode !== "camera" && !hasIncomingAudio) {
+    try {
+      await startMic();
+    } catch (e) {
+      console.warn("[Studio Calibration] Could not start mic:", e);
     }
   }
 
@@ -4319,6 +4529,15 @@ async function finalizeGuidedCalibration() {
   if (calHudActive) calHudActive.style.display = "none";
   if (calCardSummary) calCardSummary.style.display = "flex";
 
+  if (btnCalDone) {
+    btnCalDone.disabled = true;
+    btnCalDone.textContent = "⏳ Saving...";
+  }
+  if (calSumSubtitle) {
+    calSumSubtitle.textContent = "⏳ Saving your calibrated profile to settings.json...";
+    calSumSubtitle.style.color = "#94a3b8";
+  }
+
   const neutral = analyzeNeutralStep(step1Samples);
   const blink = analyzeBeepBlinkStep(
     step2Samples,
@@ -4340,41 +4559,35 @@ async function finalizeGuidedCalibration() {
     step4Samples,
     neutral.neutralMouth,
     neutral.neutralSmile,
-    neutral.noiseGate
+    neutral.noiseGate,
+    neutral.neutralMouthJitter || 0
   );
 
-  const profile = buildCalibrationProfile(neutral, blink, voiceSmile);
-
-  // Ensure blink thresholds sit safely above any Step 4 smile-induced cheek intrusion
-  let finalThreshL = blink.blinkThresholdL;
-  let finalThreshR = blink.blinkThresholdR;
-  if (voiceSmile.smileBlinkIntrusionL && voiceSmile.smileBlinkIntrusionL > neutral.blinkOpenL) {
-    const remappedIntrusionL = remapBlinkClient(
-      voiceSmile.smileBlinkIntrusionL,
-      profile.blinkOpenL,
-      profile.blinkClosedL
-    );
-    finalThreshL = Number(Math.min(0.72, Math.max(finalThreshL, remappedIntrusionL + 0.1)).toFixed(2));
-  }
-  if (voiceSmile.smileBlinkIntrusionR && voiceSmile.smileBlinkIntrusionR > neutral.blinkOpenR) {
-    const remappedIntrusionR = remapBlinkClient(
-      voiceSmile.smileBlinkIntrusionR,
-      profile.blinkOpenR,
-      profile.blinkClosedR
-    );
-    finalThreshR = Number(Math.min(0.72, Math.max(finalThreshR, remappedIntrusionR + 0.1)).toFixed(2));
-  }
+  const merged = mergeGuidedCalibrationIntoSettings(
+    collectSettingsFromUI(),
+    neutral,
+    blink,
+    headTurn,
+    voiceSmile
+  );
+  const { settings: nextSettings, profile, finalThreshL, finalThreshR, calibratedFace, calibratedAudio } = merged;
 
   if (calSumBlinkRange) {
-    calSumBlinkRange.textContent = `L: ${Math.round(profile.blinkOpenL * 100)}%→${Math.round(profile.blinkClosedL * 100)}% (T:${Math.round(finalThreshL * 100)}%) • R: ${Math.round(profile.blinkOpenR * 100)}%→${Math.round(profile.blinkClosedR * 100)}% (T:${Math.round(finalThreshR * 100)}%)`;
+    calSumBlinkRange.textContent = calibratedFace
+      ? `L: ${Math.round(profile.blinkOpenL * 100)}%→${Math.round(profile.blinkClosedL * 100)}% (T:${finalThreshL.toFixed(2)}) • R: ${Math.round(profile.blinkOpenR * 100)}%→${Math.round(profile.blinkClosedR * 100)}% (T:${finalThreshR.toFixed(2)})`
+      : `Unchanged (no camera frames) • T:${finalThreshL.toFixed(2)} / ${finalThreshR.toFixed(2)}`;
   }
   if (calSumGlare) {
-    calSumGlare.textContent = profile.glareAssist
-      ? "Glare Assist ON + 3D EAR"
-      : "3D EAR Hybrid Active";
+    calSumGlare.textContent = !calibratedFace
+      ? "Unchanged (camera inactive)"
+      : profile.glareAssist
+        ? "Glare Assist ON + 3D EAR"
+        : "3D EAR Hybrid Active";
   }
   if (calSumYawCutoff) {
-    calSumYawCutoff.textContent = `±${headTurn.blinkMaxHeadYaw}° (Yaw ${headTurn.yawMultiplier.toFixed(1)}x, Pitch ${headTurn.pitchMultiplier.toFixed(1)}x)`;
+    const yawMult = nextSettings.tracking.yawMultiplier ?? 1.0;
+    const pitchMult = nextSettings.tracking.pitchMultiplier ?? 1.0;
+    calSumYawCutoff.textContent = `±${Math.round(nextSettings.tracking.blinkMaxHeadYaw ?? 25)}° (Yaw ${yawMult.toFixed(2)}x, Pitch ${pitchMult.toFixed(2)}x)`;
   }
   if (calSumVoice) {
     const micNote =
@@ -4383,41 +4596,86 @@ async function finalizeGuidedCalibration() {
         : profile.smileWeightR > 0.6
           ? " • Smile R-Boost"
           : "";
-    const pitchNote = profile.neutralPitchHz
-      ? ` • Pitch ${Math.round(profile.neutralPitchHz)}Hz`
-      : "";
-    calSumVoice.textContent = `Gate ${neutral.noiseGate.toFixed(2)} • Gain ${voiceSmile.micGain.toFixed(1)}x${pitchNote}${micNote}`;
+    const pitchNote =
+      calibratedAudio && profile.neutralPitchHz
+        ? ` • Pitch ${Math.round(profile.neutralPitchHz)}Hz`
+        : !calibratedAudio
+          ? " (mic unchanged)"
+          : "";
+    calSumVoice.textContent = `Gate ${nextSettings.audio.noiseGate.toFixed(3)} • Gain ${nextSettings.audio.micGain.toFixed(1)}x${pitchNote}${micNote}`;
   }
 
-  // Merge calibrated profile & recommended thresholds into settings and persist
-  const current = collectSettingsFromUI();
-  current.tracking.calibration = profile;
-  current.tracking.blinkThreshold = finalThreshL;
-  current.tracking.blinkThresholdL = finalThreshL;
-  current.tracking.blinkThresholdR = finalThreshR;
-  current.tracking.blinkMaxHeadYaw = headTurn.blinkMaxHeadYaw;
-  current.tracking.yawMultiplier = headTurn.yawMultiplier;
-  current.tracking.pitchMultiplier = headTurn.pitchMultiplier;
-  current.tracking.smileThreshold = voiceSmile.smileThreshold;
-  current.tracking.mouthGain = voiceSmile.mouthGain;
-  current.tracking.stabilizeBlink = true;
-  current.audio.noiseGate = neutral.noiseGate;
-  current.audio.micGain = voiceSmile.micGain;
+  if (!calibratedFace && !calibratedAudio) {
+    if (calSumTitle) {
+      calSumTitle.textContent = "⚠️ No Camera or Mic Samples Captured";
+      calSumTitle.style.color = "#fbbf24";
+    }
+    if (calSumSubtitle) {
+      calSumSubtitle.textContent =
+        "Start your camera or microphone first, then click Re-Run Wizard. Your existing settings were kept unchanged.";
+      calSumSubtitle.style.color = "#fcd34d";
+    }
+    if (btnCalDone) {
+      btnCalDone.disabled = false;
+      btnCalDone.textContent = "✓ Close";
+    }
+    return;
+  }
 
-  activeSettings = current;
+  if (calSumTitle) {
+    calSumTitle.textContent = "✓ Setup & Glasses Calibration Complete!";
+    calSumTitle.style.color = "#4ade80";
+  }
+
+  activeSettings = nextSettings;
   syncSettingsToUI(activeSettings);
+  broadcastSettingsSync(activeSettings, false);
 
   try {
-    await fetch("/api/settings", {
+    const res = await fetch("/api/settings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(current),
+      body: JSON.stringify(nextSettings),
+      keepalive: true,
     });
-    if (calibrationChannel) {
-      calibrationChannel.postMessage({ type: "calibrated_settings", settings: current });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
     }
-  } catch (err) {
+    const data = await res.json();
+    const savedSettings: SettingsPayload = data?.settings || nextSettings;
+    activeSettings = savedSettings;
+    syncSettingsToUI(activeSettings);
+    broadcastSettingsSync(activeSettings, false);
+    if (calibrationChannel) {
+      calibrationChannel.postMessage({ type: "calibrated_settings", settings: activeSettings });
+    }
+    if (calSumSubtitle) {
+      const partialWarn = !calibratedFace
+        ? " (Audio calibrated; camera was off so face settings were kept.)"
+        : !calibratedAudio
+          ? " (Face calibrated; mic was off so audio settings were kept.)"
+          : "";
+      calSumSubtitle.textContent = `✓ Your personal profile has been tuned and saved to settings.json.${partialWarn}`;
+      calSumSubtitle.style.color = "#94a3b8";
+    }
+    if (saveStatus) {
+      saveStatus.textContent = "✓ Guided Setup Saved!";
+      saveStatus.style.opacity = "1";
+      setTimeout(() => {
+        saveStatus.style.opacity = "0";
+      }, 2000);
+    }
+  } catch (err: any) {
     console.error("[Studio Calibration] Failed to save calibrated profile:", err);
+    if (calSumSubtitle) {
+      calSumSubtitle.textContent = `⚠️ Could not save to server (${err?.message || "network error"}). Keep Studio connected and try again.`;
+      calSumSubtitle.style.color = "#f87171";
+    }
+  } finally {
+    if (btnCalDone) {
+      btnCalDone.disabled = false;
+      btnCalDone.textContent = "✓ Done";
+    }
   }
 }
 

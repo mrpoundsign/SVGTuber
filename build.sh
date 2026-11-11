@@ -22,17 +22,6 @@ bundle_frontend() {
   fi
 }
 
-bundle_accessories() {
-  echo "==> Bundling default avatars & accessories into build/..."
-  mkdir -p build/accessories
-  for av in cow_avatar.svg robot_avatar.svg triangle_robot_avatar.svg; do
-    [ -f "testdata/$av" ] && cp -f "testdata/$av" "build/$av"
-  done
-  if [ -d "testdata/accessories" ]; then
-    cp -u testdata/accessories/*.svg build/accessories/ 2>/dev/null || cp testdata/accessories/*.svg build/accessories/
-  fi
-}
-
 build_binary_linux() {
   echo "==> Building svgtuber binary (CGO_ENABLED=1)..."
   mkdir -p build
@@ -96,15 +85,8 @@ build_installer_windows() {
   clean_installer_payload
   trap 'clean_installer_payload' RETURN
 
-  mkdir -p "$payload_dir/accessories" "$payload_dir/docs"
+  mkdir -p "$payload_dir/docs"
   cp -f build/svgtuber.exe "$payload_dir/svgtuber.exe"
-  [ -f "testdata/test_avatar.svg" ] && cp -f testdata/test_avatar.svg "$payload_dir/avatar.svg"
-  for av in cow_avatar.svg robot_avatar.svg triangle_robot_avatar.svg; do
-    [ -f "testdata/$av" ] && cp -f "testdata/$av" "$payload_dir/$av"
-  done
-  if [ -d "testdata/accessories" ]; then
-    cp -f testdata/accessories/*.svg "$payload_dir/accessories/"
-  fi
   if [ -d "docs" ]; then
     cp -f docs/*.md "$payload_dir/docs/" 2>/dev/null || true
   fi
@@ -142,7 +124,6 @@ build_installer_windows() {
 case "$TARGET" in
   build)
     bundle_frontend
-    bundle_accessories
     build_binary_linux
     ;;
   test)
@@ -163,18 +144,15 @@ case "$TARGET" in
     ;;
   windows)
     bundle_frontend
-    bundle_accessories
     build_binary_windows
     ;;
   installer)
     bundle_frontend
-    bundle_accessories
     build_binary_windows
     build_installer_windows
     ;;
   all)
     bundle_frontend
-    bundle_accessories
     build_binary_linux
     build_binary_windows
     build_installer_windows
@@ -205,7 +183,7 @@ case "$TARGET" in
     ;;
   run)
     "$0" build
-    ./build/svgtuber -avatar testdata/test_avatar.svg
+    ./build/svgtuber
     ;;
   zip)
     "$0" windows
@@ -214,9 +192,9 @@ case "$TARGET" in
       rm -f build/svgtuber_windows.zip
       cd build
       if command -v zip &>/dev/null; then
-        zip -r svgtuber_windows.zip svgtuber.exe accessories/
+        zip -r svgtuber_windows.zip svgtuber.exe
       else
-        python3 -c "import zipfile, os; z = zipfile.ZipFile('svgtuber_windows.zip', 'w'); z.write('svgtuber.exe'); [z.write(os.path.join(root, f)) for root, _, files in os.walk('accessories') for f in files]; z.close()"
+        python3 -c "import zipfile; z = zipfile.ZipFile('svgtuber_windows.zip', 'w'); z.write('svgtuber.exe'); z.close()"
       fi
     )
     echo "==> Created build/svgtuber_windows.zip"

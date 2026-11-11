@@ -88,6 +88,8 @@ func normalizeDirectiveType(t string) string {
 		return "Sway"
 	case "chain":
 		return "Chain"
+	case "perspective", "persp", "25d":
+		return "Perspective"
 	default:
 		// Capitalize first letter as fallback
 		if len(t) > 0 {

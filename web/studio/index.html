@@ -1474,7 +1474,7 @@
             <div class="gauge-section-title">Mouth Responsiveness (Camera)</div>
             <div class="slider-item">
               <label for="slider-mouth-gain">Sensitivity (Gain)</label>
-              <input type="range" id="slider-mouth-gain" min="0.5" max="3.0" step="0.05" value="1.4">
+              <input type="range" id="slider-mouth-gain" min="0.5" max="3.0" step="0.01" value="1.4">
               <span id="val-mouth-gain" class="slider-val">1.40x</span>
             </div>
             <div class="slider-item">
@@ -1492,12 +1492,12 @@
             </div>
             <div class="slider-item">
               <label for="slider-smile-threshold">Smile Threshold</label>
-              <input type="range" id="slider-smile-threshold" min="0.2" max="0.9" step="0.05" value="0.50">
+              <input type="range" id="slider-smile-threshold" min="0.2" max="0.9" step="0.01" value="0.50">
               <span id="val-smile-threshold" class="slider-val">0.50</span>
             </div>
             <div class="slider-item">
               <label for="slider-frown-threshold">Frown Threshold</label>
-              <input type="range" id="slider-frown-threshold" min="0.15" max="0.95" step="0.05" value="0.40">
+              <input type="range" id="slider-frown-threshold" min="0.15" max="0.95" step="0.01" value="0.40">
               <span id="val-frown-threshold" class="slider-val">0.40</span>
             </div>
           </div>
@@ -1520,7 +1520,7 @@
             </div>
             <div class="slider-item">
               <label for="slider-noise-gate">Noise Gate</label>
-              <input type="range" id="slider-noise-gate" min="0.005" max="0.15" step="0.005" value="0.04">
+              <input type="range" id="slider-noise-gate" min="0.005" max="0.15" step="0.001" value="0.04">
               <span id="val-noise-gate" class="slider-val">0.04</span>
             </div>
             <div class="slider-item">
@@ -1540,14 +1540,18 @@
         <div class="tuning-tab-panel" data-tuning-panel="eyes-head">
           <div class="slider-group">
             <div class="gauge-section-title">Blink Calibration &amp; Eye Gaze</div>
+            <div id="calibration-profile-bar" style="display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; margin-bottom: 6px; border-radius: 6px; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(148, 163, 184, 0.16);">
+              <span id="calibration-profile-summary" style="font-size: 11px; color: var(--text-muted); line-height: 1.35;">Uncalibrated (raw 0%→100% eye range, 0° pose offset)</span>
+              <button id="btn-clear-calibration" type="button" class="btn btn-secondary" style="display: none; font-size: 10px; padding: 2px 8px; white-space: nowrap;" title="Clear calibrated eye range and neutral pose">Clear</button>
+            </div>
             <div class="slider-item">
               <label for="slider-blink-threshold-l">Left Eye Threshold</label>
-              <input type="range" id="slider-blink-threshold-l" min="0.2" max="0.7" step="0.02" value="0.45">
+              <input type="range" id="slider-blink-threshold-l" min="0.2" max="0.75" step="0.01" value="0.45">
               <span id="val-blink-threshold-l" class="slider-val">0.45</span>
             </div>
             <div class="slider-item">
               <label for="slider-blink-threshold-r">Right Eye Threshold</label>
-              <input type="range" id="slider-blink-threshold-r" min="0.2" max="0.7" step="0.02" value="0.45">
+              <input type="range" id="slider-blink-threshold-r" min="0.2" max="0.75" step="0.01" value="0.45">
               <span id="val-blink-threshold-r" class="slider-val">0.45</span>
             </div>
             <div class="slider-item">
@@ -1592,12 +1596,12 @@
             <div class="gauge-section-title">Head Orientation Multipliers</div>
             <div class="slider-item">
               <label for="slider-yaw-multiplier">Head Yaw (L/R)</label>
-              <input type="range" id="slider-yaw-multiplier" min="0.5" max="2.5" step="0.1" value="1.0">
+              <input type="range" id="slider-yaw-multiplier" min="0.5" max="2.5" step="0.01" value="1.0">
               <span id="val-yaw-multiplier" class="slider-val">1.0x</span>
             </div>
             <div class="slider-item">
               <label for="slider-pitch-multiplier">Head Pitch (U/D)</label>
-              <input type="range" id="slider-pitch-multiplier" min="0.5" max="2.5" step="0.1" value="1.0">
+              <input type="range" id="slider-pitch-multiplier" min="0.5" max="2.5" step="0.01" value="1.0">
               <span id="val-pitch-multiplier" class="slider-val">1.0x</span>
             </div>
             <div class="slider-item">
@@ -2282,8 +2286,8 @@
     <!-- Summary Card -->
     <div id="cal-card-summary" class="cal-card" style="display: none;">
       <div>
-        <div style="font-size: 18px; font-weight: 700; color: #4ade80; margin-bottom: 4px;">✓ Setup &amp; Glasses Calibration Complete!</div>
-        <div style="font-size: 12px; color: #94a3b8;">Your personal profile has been tuned and saved to <code>settings.json</code>.</div>
+        <div id="cal-sum-title" style="font-size: 18px; font-weight: 700; color: #4ade80; margin-bottom: 4px;">✓ Setup &amp; Glasses Calibration Complete!</div>
+        <div id="cal-sum-subtitle" style="font-size: 12px; color: #94a3b8;">Your personal profile has been tuned and saved to <code>settings.json</code>.</div>
       </div>
 
       <div class="cal-summary-grid">

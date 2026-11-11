@@ -10,22 +10,53 @@ function extractEulerAngles(matrix) {
   if (!matrix || matrix.length < 16) {
     return { yaw: 0, pitch: 0, roll: 0, x: 0, y: 0, z: 0 };
   }
-  const m00 = matrix[0], m10 = matrix[1], m20 = matrix[2];
-  const m01 = matrix[4], m11 = matrix[5], m21 = matrix[6];
-  const m02 = matrix[8], m12 = matrix[9], m22 = matrix[10];
+  let m00 = matrix[0], m10 = matrix[1], m20 = matrix[2];
+  let m01 = matrix[4], m11 = matrix[5], m21 = matrix[6];
+  let m02 = matrix[8], m12 = matrix[9], m22 = matrix[10];
   const m03 = matrix[12], m13 = matrix[13], m23 = matrix[14];
-  const pitchRad = Math.asin(-Math.max(-1, Math.min(1, m12)));
-  const yawRad = Math.atan2(m02, m22);
-  const rollRad = Math.atan2(m10, m11);
+  if (!Number.isFinite(m00) || !Number.isFinite(m11) || !Number.isFinite(m22) || !Number.isFinite(m02) || !Number.isFinite(m12) || !Number.isFinite(m10)) {
+    return { yaw: 0, pitch: 0, roll: 0, x: 0, y: 0, z: 0 };
+  }
+  const c0Len = Math.hypot(m00, m10, m20);
+  const c1Len = Math.hypot(m01, m11, m21);
+  const c2Len = Math.hypot(m02, m12, m22);
+  if (c0Len < 1e-5 || c1Len < 1e-5 || c2Len < 1e-5) {
+    return { yaw: 0, pitch: 0, roll: 0, x: 0, y: 0, z: 0 };
+  }
+  m00 /= c0Len;
+  m10 /= c0Len;
+  m20 /= c0Len;
+  m01 /= c1Len;
+  m11 /= c1Len;
+  m21 /= c1Len;
+  m02 /= c2Len;
+  m12 /= c2Len;
+  m22 /= c2Len;
+  const safeM22 = Math.max(0.22, m22);
+  const safeM11 = Math.max(0.22, m11);
+  const pitchRad = Math.asin(-Math.max(-0.92, Math.min(0.92, m12)));
+  const yawRad = Math.atan2(m02, safeM22);
+  let rollRad = Math.atan2(m10, safeM11);
   const radToDeg = 180 / Math.PI;
+  let yawDeg = yawRad * radToDeg;
+  let pitchDeg = pitchRad * radToDeg;
+  let rollDeg = rollRad * radToDeg;
+  const absYaw = Math.abs(yawDeg);
+  if (absYaw > 32) {
+    const rollDampen = Math.max(0.35, 1 - (absYaw - 32) / 45);
+    rollDeg *= rollDampen;
+  }
+  yawDeg = Math.max(-62, Math.min(62, yawDeg));
+  pitchDeg = Math.max(-48, Math.min(48, pitchDeg));
+  rollDeg = Math.max(-45, Math.min(45, rollDeg));
   const normalizeZero = (v) => Math.abs(v) < 1e-9 ? 0 : v;
   return {
-    yaw: normalizeZero(yawRad * radToDeg),
-    pitch: normalizeZero(pitchRad * radToDeg),
-    roll: normalizeZero(rollRad * radToDeg),
-    x: normalizeZero(m03),
-    y: normalizeZero(m13),
-    z: normalizeZero(m23)
+    yaw: normalizeZero(yawDeg),
+    pitch: normalizeZero(pitchDeg),
+    roll: normalizeZero(rollDeg),
+    x: normalizeZero(Number.isFinite(m03) ? m03 : 0),
+    y: normalizeZero(Number.isFinite(m13) ? m13 : 0),
+    z: normalizeZero(Number.isFinite(m23) ? m23 : 0)
   };
 }
 function estimatePoseFromLandmarks(landmarks) {
@@ -248,9 +279,11 @@ function extractRawFrownClient(bs, wL = 0.5, wR = 0.5) {
 function analyzeNeutralStep(samples) {
   const faceSamples = samples.filter((s) => s.present);
   const audioVolumes = samples.map((s) => s.audioVolume || 0).filter((v) => v >= 0);
-  const p95Noise = audioVolumes.length > 0 ? percentile(audioVolumes, 0.95) : 0.025;
-  const noiseGate = Number(clamp(Math.max(0.02, p95Noise * 1.45), 0.02, 0.25).toFixed(3));
-  if (faceSamples.length === 0) {
+  const hasFaceSamples = faceSamples.length > 0;
+  const hasAudioSamples = audioVolumes.some((v) => v > 5e-4);
+  const p95Noise = hasAudioSamples ? percentile(audioVolumes, 0.95) : 0.025;
+  const noiseGate = hasAudioSamples ? Number(clamp(Math.max(0.02, p95Noise * 1.45), 0.02, 0.25).toFixed(3)) : 0.04;
+  if (!hasFaceSamples) {
     return {
       neutralYaw: 0,
       neutralPitch: 0,
@@ -262,6 +295,7 @@ function analyzeNeutralStep(samples) {
       neutralEyeY: 0,
       neutralSmile: 0,
       neutralMouth: 0,
+      neutralMouthJitter: 0,
       neutralBrowL: 0,
       neutralBrowR: 0,
       neutralPucker: 0,
@@ -273,7 +307,9 @@ function analyzeNeutralStep(samples) {
       neutralSquintR: 0,
       blinkOpenL: 0,
       blinkOpenR: 0,
-      noiseGate
+      noiseGate,
+      hasFaceSamples: false,
+      hasAudioSamples
     };
   }
   const fusedL = faceSamples.map(
@@ -286,6 +322,11 @@ function analyzeNeutralStep(samples) {
   const blinkOpenR = Number(clamp(percentile(fusedR, 0.3), 0, 0.45).toFixed(3));
   const gazes = faceSamples.map((s) => extractRawGazeSample(s.blendshapes));
   const brows = faceSamples.map((s) => extractRawBrowsSample(s.blendshapes));
+  const jawOpens = faceSamples.map((s) => s.blendshapes.jawOpen || 0);
+  const neutralMouth = Number(percentile(jawOpens, 0.3).toFixed(3));
+  const neutralMouthJitter = Number(
+    Math.max(0, percentile(jawOpens, 0.92) - neutralMouth).toFixed(3)
+  );
   const p90Frown = percentile(
     faceSamples.map((s) => extractRawFrownClient(s.blendshapes)),
     0.9
@@ -307,12 +348,8 @@ function analyzeNeutralStep(samples) {
         )
       ).toFixed(3)
     ),
-    neutralMouth: Number(
-      percentile(
-        faceSamples.map((s) => s.blendshapes.jawOpen || 0),
-        0.3
-      ).toFixed(3)
-    ),
+    neutralMouth,
+    neutralMouthJitter,
     neutralBrowL: Number(median(brows.map((b) => b.l)).toFixed(3)),
     neutralBrowR: Number(median(brows.map((b) => b.r)).toFixed(3)),
     neutralPucker: Number(
@@ -356,7 +393,9 @@ function analyzeNeutralStep(samples) {
     ),
     blinkOpenL,
     blinkOpenR,
-    noiseGate
+    noiseGate,
+    hasFaceSamples: true,
+    hasAudioSamples
   };
 }
 function analyzeBeepBlinkStep(samples, beepTimestamps, openL, openR, winkTimestamps = []) {
@@ -367,7 +406,8 @@ function analyzeBeepBlinkStep(samples, beepTimestamps, openL, openR, winkTimesta
       blinkClosedR: 1,
       glareAssist: false,
       blinkThresholdL: 0.45,
-      blinkThresholdR: 0.45
+      blinkThresholdR: 0.45,
+      hasFaceSamples: false
     };
   }
   const windowPeaksL = [];
@@ -468,26 +508,42 @@ function analyzeBeepBlinkStep(samples, beepTimestamps, openL, openR, winkTimesta
   } else if (spanR < 0.12 && spanL >= 0.2) {
     blinkClosedR = Number(clamp(openR + spanL * 0.85, openR + 0.15, 1).toFixed(3));
   }
-  let blinkThresholdL = 0.48;
-  let blinkThresholdR = 0.48;
+  const effSpanL = Math.max(0.08, blinkClosedL - openL);
+  const effSpanR = Math.max(0.08, blinkClosedR - openR);
+  const restingSamplesL = allFusedL.filter((v) => v < openL + effSpanL * 0.35);
+  const restingSamplesR = allFusedR.filter((v) => v < openR + effSpanR * 0.35);
+  const restFlutterL = restingSamplesL.length > 0 ? clamp((percentile(restingSamplesL, 0.75) - openL) / effSpanL, 0, 0.25) : 0;
+  const restFlutterR = restingSamplesR.length > 0 ? clamp((percentile(restingSamplesR, 0.75) - openR) / effSpanR, 0, 0.25) : 0;
+  const computeBaseThreshold = (effSpan, otherSpan, restFlutter) => {
+    let base = effSpan < 0.28 ? 0.32 + clamp((effSpan - 0.1) / 0.18, 0, 1) * 0.07 + restFlutter * 0.25 : 0.39 + clamp((effSpan - 0.28) / 0.5, 0, 1) * 0.05 + restFlutter * 0.25;
+    if (otherSpan >= 0.2 && effSpan < otherSpan * 0.78) {
+      base -= 0.03;
+    }
+    return base;
+  };
+  let rawThreshL = computeBaseThreshold(effSpanL, effSpanR, restFlutterL);
+  let rawThreshR = computeBaseThreshold(effSpanR, effSpanL, restFlutterR);
   if (crossTalkL.length > 0) {
     const remappedCrossL = remapBlinkClient(Math.max(...crossTalkL), openL, blinkClosedL);
-    blinkThresholdL = Number(
-      clamp(Math.max(0.45, (remappedCrossL + 0.85) / 2), 0.45, 0.72).toFixed(2)
-    );
+    if (remappedCrossL > 0.08) {
+      rawThreshL = Math.max(rawThreshL, remappedCrossL + 0.12, remappedCrossL * 0.65 + 0.26);
+    }
   }
   if (crossTalkR.length > 0) {
     const remappedCrossR = remapBlinkClient(Math.max(...crossTalkR), openR, blinkClosedR);
-    blinkThresholdR = Number(
-      clamp(Math.max(0.45, (remappedCrossR + 0.85) / 2), 0.45, 0.72).toFixed(2)
-    );
+    if (remappedCrossR > 0.08) {
+      rawThreshR = Math.max(rawThreshR, remappedCrossR + 0.12, remappedCrossR * 0.65 + 0.26);
+    }
   }
+  const blinkThresholdL = Number(clamp(rawThreshL, 0.3, 0.68).toFixed(2));
+  const blinkThresholdR = Number(clamp(rawThreshR, 0.3, 0.68).toFixed(2));
   return {
     blinkClosedL,
     blinkClosedR,
     glareAssist,
     blinkThresholdL,
-    blinkThresholdR
+    blinkThresholdR,
+    hasFaceSamples: true
   };
 }
 function analyzeHeadTurnStep(samples, neutralYaw, neutralPitch, openL, openR, closedL, closedR) {
@@ -497,7 +553,8 @@ function analyzeHeadTurnStep(samples, neutralYaw, neutralPitch, openL, openR, cl
       blinkMaxHeadYaw: 25,
       yawMultiplier: 1,
       pitchMultiplier: 1,
-      earlyOcclusionDetected: false
+      earlyOcclusionDetected: false,
+      hasFaceSamples: false
     };
   }
   const absYaws = faceSamples.map((s) => Math.abs(s.yaw - neutralYaw));
@@ -557,19 +614,22 @@ function analyzeHeadTurnStep(samples, neutralYaw, neutralPitch, openL, openR, cl
     blinkMaxHeadYaw,
     yawMultiplier,
     pitchMultiplier,
-    earlyOcclusionDetected
+    earlyOcclusionDetected,
+    hasFaceSamples: true
   };
 }
-function analyzeVoiceAndSmileStep(samples, neutralMouth, neutralSmile, noiseGate) {
+function analyzeVoiceAndSmileStep(samples, neutralMouth, neutralSmile, noiseGate, neutralMouthJitter = 0) {
   const faceSamples = samples.filter((s) => s.present);
   const audioVolumes = samples.map((s) => s.audioVolume || 0);
+  const hasFaceSamples = faceSamples.length > 0;
   let smileWeightL = 0.5;
   let smileWeightR = 0.5;
   let smileThreshold = 0.5;
   let mouthGain = 1.4;
+  let mouthThreshold = 0.08;
   let smileBlinkIntrusionL = 0;
   let smileBlinkIntrusionR = 0;
-  if (faceSamples.length > 0) {
+  if (hasFaceSamples) {
     const p90SmileL = percentile(
       faceSamples.map(
         (s) => (s.blendshapes.mouthSmileLeft || 0) + (s.blendshapes.cheekSquintLeft || 0) * 0.18
@@ -637,10 +697,14 @@ function analyzeVoiceAndSmileStep(samples, neutralMouth, neutralSmile, noiseGate
     if (jawSpan >= 0.08) {
       mouthGain = Number(clamp(0.75 / jawSpan, 0.9, 2.8).toFixed(1));
     }
+    mouthThreshold = Number(
+      clamp(Math.max(0.05, neutralMouthJitter * mouthGain * 1.6 + 0.04), 0.04, 0.2).toFixed(2)
+    );
   }
-  const activeSpeechVols = audioVolumes.filter((v) => v > noiseGate * 0.8);
+  const activeSpeechVols = audioVolumes.filter((v) => v > noiseGate * 0.8 && v > 5e-3);
+  const hasAudioSamples = activeSpeechVols.length > 0;
   let micGain = 1.5;
-  if (activeSpeechVols.length > 0) {
+  if (hasAudioSamples) {
     const p85Vol = percentile(activeSpeechVols, 0.85);
     if (p85Vol > 0.015) {
       micGain = Number(clamp(0.65 / p85Vol, 0.5, 4).toFixed(1));
@@ -665,11 +729,14 @@ function analyzeVoiceAndSmileStep(samples, neutralMouth, neutralSmile, noiseGate
     smileWeightR,
     smileThreshold,
     mouthGain,
+    mouthThreshold,
     micGain,
     neutralPitchHz,
     vowelFormants: Object.keys(vowelFormants).length > 0 ? vowelFormants : void 0,
     smileBlinkIntrusionL,
-    smileBlinkIntrusionR
+    smileBlinkIntrusionR,
+    hasFaceSamples,
+    hasAudioSamples
   };
 }
 function buildCalibrationProfile(neutral, blink, voiceSmile) {
@@ -703,6 +770,139 @@ function buildCalibrationProfile(neutral, blink, voiceSmile) {
     glareAssist: blink.glareAssist,
     smileWeightL: voiceSmile.smileWeightL,
     smileWeightR: voiceSmile.smileWeightR
+  };
+}
+function mergeGuidedCalibrationIntoSettings(base, neutral, blink, headTurn, voiceSmile) {
+  const existingCal = base.tracking.calibration;
+  const hasNeutralFace = neutral.hasFaceSamples !== false;
+  const hasBlinkFace = blink.hasFaceSamples !== false;
+  const hasTurnFace = headTurn.hasFaceSamples !== false;
+  const hasVoiceFace = voiceSmile.hasFaceSamples !== false;
+  const hasNeutralAudio = neutral.hasAudioSamples !== false;
+  const hasVoiceAudio = voiceSmile.hasAudioSamples !== false;
+  const calibratedFace = hasNeutralFace || hasBlinkFace || hasTurnFace || hasVoiceFace;
+  const calibratedAudio = hasNeutralAudio || hasVoiceAudio;
+  const baseProfile = buildCalibrationProfile(neutral, blink, voiceSmile);
+  const profile = {
+    ...baseProfile,
+    calibrated: calibratedFace || calibratedAudio || Boolean(existingCal?.calibrated),
+    neutralYaw: hasNeutralFace ? baseProfile.neutralYaw : existingCal?.neutralYaw ?? 0,
+    neutralPitch: hasNeutralFace ? baseProfile.neutralPitch : existingCal?.neutralPitch ?? 0,
+    neutralRoll: hasNeutralFace ? baseProfile.neutralRoll : existingCal?.neutralRoll ?? 0,
+    neutralX: hasNeutralFace ? baseProfile.neutralX : existingCal?.neutralX ?? 0,
+    neutralY: hasNeutralFace ? baseProfile.neutralY : existingCal?.neutralY ?? 0,
+    neutralZ: hasNeutralFace ? baseProfile.neutralZ : existingCal?.neutralZ ?? 0,
+    neutralEyeX: hasNeutralFace ? baseProfile.neutralEyeX : existingCal?.neutralEyeX ?? 0,
+    neutralEyeY: hasNeutralFace ? baseProfile.neutralEyeY : existingCal?.neutralEyeY ?? 0,
+    neutralSmile: hasNeutralFace ? baseProfile.neutralSmile : existingCal?.neutralSmile ?? 0,
+    neutralMouth: hasNeutralFace ? baseProfile.neutralMouth : existingCal?.neutralMouth ?? 0,
+    neutralBrowL: hasNeutralFace ? baseProfile.neutralBrowL : existingCal?.neutralBrowL ?? 0,
+    neutralBrowR: hasNeutralFace ? baseProfile.neutralBrowR : existingCal?.neutralBrowR ?? 0,
+    neutralPucker: hasNeutralFace ? baseProfile.neutralPucker : existingCal?.neutralPucker ?? 0,
+    neutralFrown: hasNeutralFace ? baseProfile.neutralFrown : existingCal?.neutralFrown ?? 0,
+    neutralCheekPuff: hasNeutralFace ? baseProfile.neutralCheekPuff : existingCal?.neutralCheekPuff ?? 0,
+    neutralNoseSneer: hasNeutralFace ? baseProfile.neutralNoseSneer : existingCal?.neutralNoseSneer ?? 0,
+    neutralJawX: hasNeutralFace ? baseProfile.neutralJawX : existingCal?.neutralJawX ?? 0,
+    neutralSquintL: hasNeutralFace ? baseProfile.neutralSquintL : existingCal?.neutralSquintL ?? 0,
+    neutralSquintR: hasNeutralFace ? baseProfile.neutralSquintR : existingCal?.neutralSquintR ?? 0,
+    blinkOpenL: hasNeutralFace ? baseProfile.blinkOpenL : existingCal?.blinkOpenL ?? 0,
+    blinkOpenR: hasNeutralFace ? baseProfile.blinkOpenR : existingCal?.blinkOpenR ?? 0,
+    blinkClosedL: hasBlinkFace ? baseProfile.blinkClosedL : existingCal?.blinkClosedL ?? 1,
+    blinkClosedR: hasBlinkFace ? baseProfile.blinkClosedR : existingCal?.blinkClosedR ?? 1,
+    glareAssist: hasBlinkFace ? baseProfile.glareAssist : Boolean(existingCal?.glareAssist),
+    smileWeightL: hasVoiceFace ? baseProfile.smileWeightL : existingCal?.smileWeightL ?? 0.5,
+    smileWeightR: hasVoiceFace ? baseProfile.smileWeightR : existingCal?.smileWeightR ?? 0.5,
+    neutralPitchHz: hasVoiceAudio ? baseProfile.neutralPitchHz : existingCal?.neutralPitchHz ?? 165,
+    vowelFormants: hasVoiceAudio && baseProfile.vowelFormants ? baseProfile.vowelFormants : existingCal?.vowelFormants
+  };
+  let finalThreshL = hasBlinkFace ? blink.blinkThresholdL : base.tracking.blinkThresholdL || base.tracking.blinkThreshold || 0.45;
+  let finalThreshR = hasBlinkFace ? blink.blinkThresholdR : base.tracking.blinkThresholdR || base.tracking.blinkThreshold || 0.45;
+  if (hasBlinkFace && hasVoiceFace) {
+    if (voiceSmile.smileBlinkIntrusionL && voiceSmile.smileBlinkIntrusionL > profile.blinkOpenL) {
+      const remappedIntrusionL = remapBlinkClient(
+        voiceSmile.smileBlinkIntrusionL,
+        profile.blinkOpenL,
+        profile.blinkClosedL
+      );
+      finalThreshL = Number(
+        Math.min(0.68, Math.max(finalThreshL, remappedIntrusionL + 0.1)).toFixed(2)
+      );
+    }
+    if (voiceSmile.smileBlinkIntrusionR && voiceSmile.smileBlinkIntrusionR > profile.blinkOpenR) {
+      const remappedIntrusionR = remapBlinkClient(
+        voiceSmile.smileBlinkIntrusionR,
+        profile.blinkOpenR,
+        profile.blinkClosedR
+      );
+      finalThreshR = Number(
+        Math.min(0.68, Math.max(finalThreshR, remappedIntrusionR + 0.1)).toFixed(2)
+      );
+    }
+  }
+  const nextTracking = {
+    ...base.tracking,
+    calibration: calibratedFace || calibratedAudio ? profile : existingCal || profile
+  };
+  if (hasBlinkFace) {
+    nextTracking.blinkThreshold = finalThreshL;
+    nextTracking.blinkThresholdL = finalThreshL;
+    nextTracking.blinkThresholdR = finalThreshR;
+    nextTracking.stabilizeBlink = true;
+  }
+  if (hasTurnFace) {
+    nextTracking.blinkMaxHeadYaw = headTurn.blinkMaxHeadYaw;
+    nextTracking.yawMultiplier = headTurn.yawMultiplier;
+    nextTracking.pitchMultiplier = headTurn.pitchMultiplier;
+  }
+  if (hasVoiceFace) {
+    nextTracking.smileThreshold = voiceSmile.smileThreshold;
+    nextTracking.mouthGain = voiceSmile.mouthGain;
+    if (voiceSmile.mouthThreshold !== void 0) {
+      nextTracking.mouthThreshold = voiceSmile.mouthThreshold;
+    }
+  }
+  const nextAudio = { ...base.audio };
+  if (hasNeutralAudio) {
+    nextAudio.noiseGate = neutral.noiseGate;
+  }
+  if (hasVoiceAudio) {
+    nextAudio.micGain = voiceSmile.micGain;
+  }
+  return {
+    settings: {
+      ...base,
+      tracking: nextTracking,
+      audio: nextAudio
+    },
+    profile: nextTracking.calibration,
+    finalThreshL,
+    finalThreshR,
+    calibratedFace,
+    calibratedAudio
+  };
+}
+function formatCalibrationProfileBadge(cal) {
+  const hasCustomEyeRange = Boolean(cal) && ((cal.blinkOpenL || 0) > 5e-3 || (cal.blinkOpenR || 0) > 5e-3 || (cal.blinkClosedL ?? 1) > 0 && (cal.blinkClosedL ?? 1) < 0.995 || (cal.blinkClosedR ?? 1) > 0 && (cal.blinkClosedR ?? 1) < 0.995);
+  if (!cal || !cal.calibrated && !hasCustomEyeRange) {
+    return {
+      calibrated: false,
+      text: "Uncalibrated (raw 0%\u2192100% eye range, 0\xB0 pose offset)"
+    };
+  }
+  const openL = Math.round((cal.blinkOpenL || 0) * 100);
+  const closedL = Math.round((cal.blinkClosedL || 1) * 100);
+  const openR = Math.round((cal.blinkOpenR || 0) * 100);
+  const closedR = Math.round((cal.blinkClosedR || 1) * 100);
+  const yawStr = `${(cal.neutralYaw || 0) >= 0 ? "+" : ""}${(cal.neutralYaw || 0).toFixed(1)}\xB0`;
+  const pitchStr = `${(cal.neutralPitch || 0) >= 0 ? "+" : ""}${(cal.neutralPitch || 0).toFixed(1)}\xB0`;
+  const extras = [];
+  if (cal.glareAssist) extras.push("Glare Assist");
+  const vowelCount = cal.vowelFormants ? Object.keys(cal.vowelFormants).length : 0;
+  if (vowelCount > 0) extras.push(`${vowelCount} Vowels`);
+  const suffix = extras.length > 0 ? ` \xB7 ${extras.join(" \xB7 ")}` : "";
+  return {
+    calibrated: true,
+    text: `Calibrated: Eyes L ${openL}%\u2192${closedL}% \xB7 R ${openR}%\u2192${closedR}% \xB7 Pose (${yawStr}, ${pitchStr})${suffix}`
   };
 }
 function evaluateCalibrationSubstepActivity(substepId, sample, neutral, prevTurnSign, allowExtremeTurnDropout = false) {
@@ -1449,21 +1649,24 @@ var checkboxWinkIsBlink = document.getElementById("checkbox-wink-is-blink") || d
 var checkboxStabilizeBlink = document.getElementById("checkbox-stabilize-blink");
 var sliderBlinkMaxYaw = document.getElementById("slider-blink-max-yaw");
 var valBlinkMaxYaw = document.getElementById("val-blink-max-yaw");
-var checkboxAutoBlink = document.getElementById("check-auto-blink");
+var checkboxAutoBlink = document.getElementById("checkbox-auto-blink") || document.getElementById("check-auto-blink");
 var selectAutoBlinkMode = document.getElementById("select-auto-blink-mode");
 var sliderAutoBlinkInterval = document.getElementById("slider-auto-blink-interval");
 var valAutoBlinkInterval = document.getElementById("val-auto-blink-interval");
-var checkboxAutoGaze = document.getElementById("check-auto-gaze");
+var checkboxAutoGaze = document.getElementById("checkbox-auto-gaze") || document.getElementById("check-auto-gaze");
 var selectAutoGazeMode = document.getElementById("select-auto-gaze-mode");
 var sliderAutoGazeRange = document.getElementById("slider-auto-gaze-range");
 var valAutoGazeRange = document.getElementById("val-auto-gaze-range");
-var checkboxAutoTilt = document.getElementById("check-auto-tilt");
+var checkboxAutoTilt = document.getElementById("checkbox-auto-tilt") || document.getElementById("check-auto-tilt");
 var selectAutoTiltMode = document.getElementById("select-auto-tilt-mode");
 var sliderAutoTiltAmount = document.getElementById("slider-auto-tilt-amount");
 var valAutoTiltAmount = document.getElementById("val-auto-tilt-amount");
-var checkboxPhysicsEnabled = document.getElementById("check-physics-enabled");
+var checkboxPhysicsEnabled = document.getElementById("checkbox-physics-enabled") || document.getElementById("check-physics-enabled");
 var sliderPhysicsAmount = document.getElementById("slider-physics-amount");
 var valPhysicsAmount = document.getElementById("val-physics-amount");
+var calibrationProfileBar = document.getElementById("calibration-profile-bar");
+var calibrationProfileSummary = document.getElementById("calibration-profile-summary");
+var btnClearCalibration = document.getElementById("btn-clear-calibration");
 var sliderBlinkThresholdL = document.getElementById("slider-blink-threshold-l");
 var sliderBlinkThresholdR = document.getElementById("slider-blink-threshold-r");
 var sliderBlinkSyncDelay = document.getElementById("slider-blink-sync-delay");
@@ -1521,6 +1724,7 @@ var freqDataArray = null;
 var rmsHistory = [];
 var micRunning = false;
 var smoothedAudioVol = 0;
+var latestLocalAudioState = null;
 var gaugeVoicePitch = document.getElementById("gauge-voice-pitch");
 var valVoiceViseme = document.getElementById("val-voice-viseme");
 var latestRawPose = { yaw: 0, pitch: 0, roll: 0, x: 0, y: 0, z: 0 };
@@ -1744,6 +1948,7 @@ function stopMic() {
   freqDataArray = null;
   rmsHistory = [];
   smoothedAudioVol = 0;
+  latestLocalAudioState = null;
   if (btnToggleMic) {
     btnToggleMic.textContent = "Start Mic";
     btnToggleMic.classList.remove("btn-danger");
@@ -1759,6 +1964,7 @@ function stopMic() {
 }
 function sampleAudio(opticalHints) {
   if (!micRunning || !analyserNode || !audioDataArray) {
+    latestLocalAudioState = null;
     return null;
   }
   analyserNode.getFloatTimeDomainData(audioDataArray);
@@ -1812,7 +2018,7 @@ function sampleAudio(opticalHints) {
     rmsHistory,
     opticalHints?.smile || 0
   );
-  return {
+  const result = {
     active: true,
     volume: smoothedAudioVol,
     isSpeaking,
@@ -1829,6 +2035,8 @@ function sampleAudio(opticalHints) {
     isShouting,
     isLaughing
   };
+  latestLocalAudioState = result;
+  return result;
 }
 function updateAudioUI(audioState) {
   if (!vuMeterBar || !valVuMeter) return;
@@ -1899,6 +2107,30 @@ function processCameraOffFrame(renderUI = true) {
   if (renderUI && audioState) {
     updateAudioUI(audioState);
   }
+  if (audioState && performance.now() - lastBroadcastSampleTime > 650) {
+    const calSample = {
+      timestamp: now,
+      present: false,
+      yaw: 0,
+      pitch: 0,
+      roll: 0,
+      x: 0,
+      y: 0,
+      z: 0,
+      blendshapes: {},
+      audioVolume: audioState.volume || 0,
+      audioPitchHz: audioState.pitchHz || 0,
+      audioF1Hz: audioState.f1Hz || 0,
+      audioF2Hz: audioState.f2Hz || 0
+    };
+    ingestCalibrationSample(calSample);
+    if (calibrationChannel && !isCalibratePopout) {
+      try {
+        calibrationChannel.postMessage({ type: "sample", sample: calSample });
+      } catch {
+      }
+    }
+  }
   if (isSessionActive && socket && socket.readyState === WebSocket.OPEN) {
     const frame = {
       timestamp: now,
@@ -1937,7 +2169,25 @@ function connectWebSocket() {
       const msg = JSON.parse(event.data);
       if (msg.type === "calibrated") {
         console.log("[Studio Tracker] Calibration confirmed by server.");
+        if (msg.settings) {
+          activeSettings = msg.settings;
+          syncSettingsToUI(activeSettings);
+          broadcastSettingsSync(activeSettings, false);
+        }
         showCalibratedFlash();
+      } else if (msg.type === "calibration_reset") {
+        if (msg.settings) {
+          activeSettings = msg.settings;
+          syncSettingsToUI(activeSettings);
+          broadcastSettingsSync(activeSettings, false);
+        }
+        if (saveStatus) {
+          saveStatus.textContent = "\u2713 Calibration Cleared";
+          saveStatus.style.opacity = "1";
+          setTimeout(() => {
+            saveStatus.style.opacity = "0";
+          }, 1500);
+        }
       } else if (msg.type === "expression_update") {
         activeExpressions = msg.expressions || {};
         updateExpressionButtonsUI();
@@ -2984,7 +3234,21 @@ function syncSettingsToUI(s) {
     if (sliderBounceAmount)
       sliderBounceAmount.value = String(a.bounceAmount !== void 0 ? a.bounceAmount : 1);
   }
+  updateCalibrationProfileBar(s.tracking?.calibration);
   updateSliderLabels();
+}
+function updateCalibrationProfileBar(cal) {
+  if (!calibrationProfileSummary) return;
+  const badge = formatCalibrationProfileBadge(cal);
+  calibrationProfileSummary.textContent = badge.text;
+  calibrationProfileSummary.style.color = badge.calibrated ? "#4ade80" : "var(--text-muted)";
+  if (calibrationProfileBar) {
+    calibrationProfileBar.style.borderColor = badge.calibrated ? "rgba(74, 222, 128, 0.35)" : "rgba(148, 163, 184, 0.16)";
+    calibrationProfileBar.style.background = badge.calibrated ? "rgba(20, 83, 45, 0.25)" : "rgba(15, 23, 42, 0.55)";
+  }
+  if (btnClearCalibration) {
+    btnClearCalibration.style.display = badge.calibrated ? "inline-block" : "none";
+  }
 }
 function updateSliderLabels() {
   if (valMouthGain && sliderMouthGain)
@@ -3015,10 +3279,14 @@ function updateSliderLabels() {
     valEyeGain.textContent = `${parseFloat(sliderEyeGain.value).toFixed(1)}x`;
   if (valBrowGain && sliderBrowGain)
     valBrowGain.textContent = `${parseFloat(sliderBrowGain.value).toFixed(1)}x`;
-  if (valYawMultiplier && sliderYawMultiplier)
-    valYawMultiplier.textContent = `${parseFloat(sliderYawMultiplier.value).toFixed(1)}x`;
-  if (valPitchMultiplier && sliderPitchMultiplier)
-    valPitchMultiplier.textContent = `${parseFloat(sliderPitchMultiplier.value).toFixed(1)}x`;
+  if (valYawMultiplier && sliderYawMultiplier) {
+    const yv = parseFloat(sliderYawMultiplier.value);
+    valYawMultiplier.textContent = `${Math.round(yv * 100) % 10 === 0 ? yv.toFixed(1) : yv.toFixed(2)}x`;
+  }
+  if (valPitchMultiplier && sliderPitchMultiplier) {
+    const pv = parseFloat(sliderPitchMultiplier.value);
+    valPitchMultiplier.textContent = `${Math.round(pv * 100) % 10 === 0 ? pv.toFixed(1) : pv.toFixed(2)}x`;
+  }
   if (valDepthZoom && sliderDepthZoom)
     valDepthZoom.textContent = `${parseFloat(sliderDepthZoom.value).toFixed(2)}x`;
   if (valPerspectiveAmount && sliderPerspectiveAmount)
@@ -3041,8 +3309,10 @@ function updateSliderLabels() {
   }
   if (valMicGain && sliderMicGain)
     valMicGain.textContent = `${parseFloat(sliderMicGain.value).toFixed(1)}x`;
-  if (valNoiseGate && sliderNoiseGate)
-    valNoiseGate.textContent = parseFloat(sliderNoiseGate.value).toFixed(2);
+  if (valNoiseGate && sliderNoiseGate) {
+    const ng = parseFloat(sliderNoiseGate.value);
+    valNoiseGate.textContent = Math.round(ng * 1e3) % 10 === 0 ? ng.toFixed(2) : ng.toFixed(3);
+  }
   if (valDecaySmooth && sliderDecaySmooth)
     valDecaySmooth.textContent = parseFloat(sliderDecaySmooth.value).toFixed(2);
   if (valBounceAmount && sliderBounceAmount)
@@ -3091,8 +3361,8 @@ function collectSettingsFromUI() {
       ),
       yawMultiplier: parseFloat(sliderYawMultiplier?.value || "1.0"),
       pitchMultiplier: parseFloat(sliderPitchMultiplier?.value || "1.0"),
-      rollMultiplier: 1,
-      poseSmoothing: 1,
+      rollMultiplier: activeSettings?.tracking?.rollMultiplier ?? 1,
+      poseSmoothing: activeSettings?.tracking?.poseSmoothing ?? 1,
       depthZoomAmount: parseFloat(
         sliderDepthZoom?.value !== void 0 ? sliderDepthZoom.value : "0.25"
       ),
@@ -3174,6 +3444,49 @@ if (settingsModeSelect) settingsModeSelect.addEventListener("change", onModeChan
 if (btnSaveSettings) {
   btnSaveSettings.addEventListener("click", () => {
     debouncedSaveSettings(collectSettingsFromUI());
+  });
+}
+if (btnClearCalibration) {
+  btnClearCalibration.addEventListener("click", async () => {
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: "reset_calibration" }));
+      return;
+    }
+    const current = collectSettingsFromUI();
+    current.tracking.calibration = {
+      calibrated: false,
+      neutralYaw: 0,
+      neutralPitch: 0,
+      neutralRoll: 0,
+      neutralX: 0,
+      neutralY: 0,
+      neutralZ: 0,
+      neutralEyeX: 0,
+      neutralEyeY: 0,
+      neutralSmile: 0,
+      neutralMouth: 0,
+      neutralBrowL: 0,
+      neutralBrowR: 0,
+      neutralPucker: 0,
+      neutralFrown: 0,
+      neutralCheekPuff: 0,
+      neutralNoseSneer: 0,
+      neutralJawX: 0,
+      neutralSquintL: 0,
+      neutralSquintR: 0,
+      neutralPitchHz: 165,
+      blinkOpenL: 0,
+      blinkOpenR: 0,
+      blinkClosedL: 1,
+      blinkClosedR: 1,
+      glareAssist: false,
+      smileWeightL: 0.5,
+      smileWeightR: 0.5
+    };
+    activeSettings = current;
+    syncSettingsToUI(activeSettings);
+    broadcastSettingsSync(activeSettings, false);
+    debouncedSaveSettings(activeSettings);
   });
 }
 if (btnResetSettings) {
@@ -3359,6 +3672,12 @@ function reloadAvatarFrame() {
     frame.src = `/overlay?t=${Date.now()}`;
   }
 }
+function formatBuiltinDisplayLabel(fileOrKey) {
+  if (fileOrKey && fileOrKey.toLowerCase().startsWith("@default~")) {
+    return `${fileOrKey.slice("@default~".length)} (default)`;
+  }
+  return fileOrKey;
+}
 async function loadAvatars() {
   if (!avatarSelect) return;
   try {
@@ -3366,22 +3685,22 @@ async function loadAvatars() {
     if (!res.ok) return;
     const data = await res.json();
     const current = data.currentAvatar || "";
-    const avatars = (data.avatars || []).filter(
-      (av) => !av.toLowerCase().startsWith("accessories/")
-    );
+    const options = Array.isArray(data.options) ? data.options.filter((o) => o && typeof o.value === "string" && !o.value.toLowerCase().startsWith("accessories/")) : (data.avatars || []).filter((av) => !av.toLowerCase().startsWith("accessories/")).map((av) => ({ value: av, label: formatBuiltinDisplayLabel(av), builtin: av.toLowerCase().startsWith("@default~") }));
     avatarSelect.innerHTML = "";
-    if (avatars.length === 0) {
+    if (options.length === 0) {
       const opt = document.createElement("option");
       opt.value = "";
       opt.textContent = "No .svg files found in directory";
       avatarSelect.appendChild(opt);
       return;
     }
-    avatars.forEach((av) => {
+    const hasExactMatch = options.some((item) => item.value === current);
+    const fallbackBuiltinValue = !hasExactMatch && current ? `@default~${current}` : "";
+    options.forEach((item) => {
       const opt = document.createElement("option");
-      opt.value = av;
-      opt.textContent = av;
-      if (av === current) {
+      opt.value = item.value;
+      opt.textContent = item.label || formatBuiltinDisplayLabel(item.value);
+      if (item.value === current || fallbackBuiltinValue && item.value === fallbackBuiltinValue) {
         opt.selected = true;
       }
       avatarSelect.appendChild(opt);
@@ -3426,6 +3745,7 @@ if (btnRefreshAvatars) {
   });
 }
 var availableAccessoryFiles = [];
+var availableAccessoryOptions = [];
 var configuredAccessories = [];
 var accessoryFileExpressions = {};
 var accessoryDebounceMap = /* @__PURE__ */ new Map();
@@ -3499,6 +3819,11 @@ async function loadAccessories() {
     if (!res.ok) return;
     const data = await res.json();
     availableAccessoryFiles = data.availableFiles || [];
+    availableAccessoryOptions = Array.isArray(data.options) ? data.options : availableAccessoryFiles.map((f) => ({
+      file: f,
+      label: formatBuiltinDisplayLabel(f),
+      builtin: f.toLowerCase().startsWith("@default~")
+    }));
     configuredAccessories = data.accessories || [];
     accessoryFileExpressions = data.fileExpressions || {};
     renderAccessoriesUI();
@@ -3530,21 +3855,28 @@ function debounceSaveAccessory(acc) {
 function renderAccessoriesUI() {
   renderQuickAccessoriesBar();
   if (availableAccessoriesChipsEl) {
+    const chipItems = availableAccessoryOptions.length > 0 ? availableAccessoryOptions : availableAccessoryFiles.map((f) => ({ file: f, label: formatBuiltinDisplayLabel(f) }));
     const currentChipsKey = availableAccessoriesChipsEl.dataset.files || "";
-    const newChipsKey = availableAccessoryFiles.join(",");
+    const newChipsKey = chipItems.map((o) => `${o.file}:${o.label}`).join(",");
     if (currentChipsKey !== newChipsKey) {
       availableAccessoriesChipsEl.dataset.files = newChipsKey;
       availableAccessoriesChipsEl.innerHTML = "";
-      if (availableAccessoryFiles.length === 0) {
+      if (chipItems.length === 0) {
         availableAccessoriesChipsEl.innerHTML = '<span style="font-size: 11px; color: var(--text-muted);">No .svg files in avatar accessories/ folder</span>';
       } else {
-        availableAccessoryFiles.forEach((file) => {
+        chipItems.forEach((item) => {
           const chip = document.createElement("button");
           chip.className = "acc-chip";
-          chip.title = `Add ${file} to avatar`;
-          chip.innerHTML = `<span>+</span> <span>${file}</span>`;
+          chip.title = `Add ${item.label} to avatar`;
+          const plus = document.createElement("span");
+          plus.textContent = "+";
+          const txt = document.createElement("span");
+          txt.textContent = item.label;
+          chip.appendChild(plus);
+          chip.appendChild(document.createTextNode(" "));
+          chip.appendChild(txt);
           chip.addEventListener("click", () => {
-            equipNewAccessory(file);
+            equipNewAccessory(item.file);
           });
           availableAccessoriesChipsEl.appendChild(chip);
         });
@@ -3576,8 +3908,9 @@ function renderAccessoriesUI() {
     let card = accessoryListEl.querySelector(
       `.accessory-card[data-acc-id="${CSS.escape(acc.id)}"]`
     );
+    const displayFile = formatBuiltinDisplayLabel(acc.file);
     const exprText = acc.expression ? ` \u2022 Trigger: ${acc.expression}` : "";
-    const metaText = `${acc.file} \u2022 ${acc.target || "layer_head"}${exprText}`;
+    const metaText = `${displayFile} \u2022 ${acc.target || "layer_head"}${exprText}`;
     if (card) {
       const meta2 = card.querySelector(".accessory-meta");
       if (meta2) meta2.textContent = metaText;
@@ -3596,10 +3929,10 @@ function renderAccessoriesUI() {
     info.className = "accessory-info";
     const title = document.createElement("div");
     title.className = "accessory-title";
-    title.textContent = acc.name || acc.file;
+    title.textContent = acc.name || displayFile;
     const meta = document.createElement("div");
     meta.className = "accessory-meta";
-    meta.textContent = `${acc.file} \u2022 ${acc.target || "layer_head"}`;
+    meta.textContent = metaText;
     info.appendChild(title);
     info.appendChild(meta);
     const controls = document.createElement("div");
@@ -3697,12 +4030,15 @@ var modalBtnRefreshAccessories = document.getElementById(
 function renderModalDiscoveredAccessoriesChips() {
   if (!modalDiscoveredAccessoriesChipsEl) return;
   modalDiscoveredAccessoriesChipsEl.innerHTML = "";
-  if (availableAccessoryFiles.length === 0) {
+  const chipItems = availableAccessoryOptions.length > 0 ? availableAccessoryOptions : availableAccessoryFiles.map((f) => ({ file: f, label: formatBuiltinDisplayLabel(f) }));
+  if (chipItems.length === 0) {
     modalDiscoveredAccessoriesChipsEl.innerHTML = '<span style="font-size: 11px; color: var(--text-muted);">No .svg files found in accessories directory.</span>';
     return;
   }
   const activeAcc = getActiveModalAcc();
-  availableAccessoryFiles.forEach((file) => {
+  chipItems.forEach((item) => {
+    const file = item.file;
+    const label = item.label || formatBuiltinDisplayLabel(file);
     const isEquipped = configuredAccessories.some((a) => a.file === file);
     const isSelected = activeAcc && activeAcc.file === file;
     const chip = document.createElement("button");
@@ -3712,9 +4048,14 @@ function renderModalDiscoveredAccessoriesChips() {
     chip.style.display = "inline-flex";
     chip.style.alignItems = "center";
     chip.style.gap = "5px";
+    const mark = document.createElement("span");
+    mark.style.fontWeight = "bold";
+    const lblSpan = document.createElement("span");
+    lblSpan.textContent = label;
     if (isEquipped) {
-      chip.title = `${file} is equipped. Click to select & adjust in Dressing Room.`;
-      chip.innerHTML = `<span style="color: var(--success); font-weight: bold;">\u2713</span> <span>${file}</span>`;
+      chip.title = `${label} is equipped. Click to select & adjust in Dressing Room.`;
+      mark.style.color = "var(--success)";
+      mark.textContent = "\u2713";
       chip.addEventListener("click", () => {
         const acc = configuredAccessories.find((a) => a.file === file);
         if (acc) {
@@ -3726,12 +4067,15 @@ function renderModalDiscoveredAccessoriesChips() {
         }
       });
     } else {
-      chip.title = `Click to equip ${file} to avatar`;
-      chip.innerHTML = `<span style="color: var(--accent); font-weight: bold;">+</span> <span>${file}</span>`;
+      chip.title = `Click to equip ${label} to avatar`;
+      mark.style.color = "var(--accent)";
+      mark.textContent = "+";
       chip.addEventListener("click", async () => {
         await equipNewAccessory(file);
       });
     }
+    chip.appendChild(mark);
+    chip.appendChild(lblSpan);
     modalDiscoveredAccessoriesChipsEl.appendChild(chip);
   });
 }
@@ -3748,10 +4092,13 @@ if (modalBtnRefreshAccessories) {
   });
 }
 async function equipNewAccessory(filename) {
-  const baseName = filename.replace(/\.svg$/i, "");
+  const isBuiltin = filename.toLowerCase().startsWith("@default~");
+  const rawName = isBuiltin ? filename.slice("@default~".length) : filename;
+  const baseName = rawName.replace(/\.svg$/i, "");
   const cleanId = baseName.toLowerCase().replace(/[^a-z0-9_]/g, "_");
   const uniqueId = `${cleanId}_${Date.now().toString(36).slice(-4)}`;
-  const displayName = baseName.replace(/[_-]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  const prettyBase = baseName.replace(/[_-]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  const displayName = isBuiltin ? `${prettyBase} (default)` : prettyBase;
   const defaultExprs = accessoryFileExpressions[filename] || [];
   const initialExpr = defaultExprs.length > 0 ? defaultExprs[0] : "";
   const newAcc = {
@@ -4526,6 +4873,8 @@ var calActionStatus = document.getElementById("cal-action-status");
 var btnCalSpaceNext = document.getElementById("btn-cal-space-next");
 var calStepProgress = document.getElementById("cal-step-progress");
 var calCardSummary = document.getElementById("cal-card-summary");
+var calSumTitle = document.getElementById("cal-sum-title");
+var calSumSubtitle = document.getElementById("cal-sum-subtitle");
 var calSumBlinkRange = document.getElementById("cal-sum-blink-range");
 var calSumGlare = document.getElementById("cal-sum-glare");
 var calSumYawCutoff = document.getElementById("cal-sum-yaw-cutoff");
@@ -4545,8 +4894,25 @@ var step2WinkTimestamps = [];
 var step3Samples = [];
 var step4Samples = [];
 function ingestCalibrationSample(sample) {
+  let audioVolume = sample.audioVolume || 0;
+  let audioPitchHz = sample.audioPitchHz || 0;
+  let audioF1Hz = sample.audioF1Hz || 0;
+  let audioF2Hz = sample.audioF2Hz || 0;
+  if (audioVolume <= 0 && micRunning) {
+    const localAudio = latestLocalAudioState || sampleAudio();
+    if (localAudio) {
+      audioVolume = localAudio.volume || 0;
+      audioPitchHz = localAudio.pitchHz || 0;
+      audioF1Hz = localAudio.f1Hz || 0;
+      audioF2Hz = localAudio.f2Hz || 0;
+    }
+  }
   const stamped = {
     ...sample,
+    audioVolume,
+    audioPitchHz,
+    audioF1Hz,
+    audioF2Hz,
     vowelCue: sample.vowelCue || currentVowelCue,
     timestamp: performance.now()
   };
@@ -4562,16 +4928,16 @@ function ingestCalibrationSample(sample) {
   }
   if (guidedCalOverlay && guidedCalOverlay.style.display !== "none") {
     if (calPillFace) {
-      if (sample.present) {
+      if (stamped.present) {
         const bL = fuseBlinkScoreClient(
-          sample.blendshapes.eyeBlinkLeft || 0,
-          sample.blendshapes.earBlinkLeft || 0
+          stamped.blendshapes.eyeBlinkLeft || 0,
+          stamped.blendshapes.earBlinkLeft || 0
         );
         const bR = fuseBlinkScoreClient(
-          sample.blendshapes.eyeBlinkRight || 0,
-          sample.blendshapes.earBlinkRight || 0
+          stamped.blendshapes.eyeBlinkRight || 0,
+          stamped.blendshapes.earBlinkRight || 0
         );
-        calPillFace.textContent = `\u{1F4F7} Face: Ready (Blink L ${(bL * 100).toFixed(0)}% \xB7 R ${(bR * 100).toFixed(0)}% | Yaw ${sample.yaw > 0 ? "+" : ""}${sample.yaw.toFixed(0)}\xB0)`;
+        calPillFace.textContent = `\u{1F4F7} Face: Ready (Blink L ${(bL * 100).toFixed(0)}% \xB7 R ${(bR * 100).toFixed(0)}% | Yaw ${stamped.yaw > 0 ? "+" : ""}${stamped.yaw.toFixed(0)}\xB0)`;
         calPillFace.className = "cal-pill ok";
       } else if (wizardStep === "step3_turn") {
         calPillFace.textContent = "\u{1F4F7} Face: Extreme Turn Held \u2713";
@@ -4582,7 +4948,7 @@ function ingestCalibrationSample(sample) {
       }
     }
     if (calPillMic) {
-      const micPct = Math.min(100, Math.round((sample.audioVolume || 0) * 150));
+      const micPct = Math.min(100, Math.round((stamped.audioVolume || 0) * 150));
       calPillMic.textContent = `\u{1F399}\uFE0F Mic: ${micPct}%`;
       calPillMic.className = micPct > 4 ? "cal-pill ok" : "cal-pill";
     }
@@ -4598,7 +4964,15 @@ if (calibrationChannel) {
     } else if (data.type === "calibrated_settings" && data.settings) {
       activeSettings = data.settings;
       syncSettingsToUI(activeSettings);
+      broadcastSettingsSync(activeSettings, false);
       showCalibratedFlash();
+      if (saveStatus) {
+        saveStatus.textContent = "\u2713 Guided Setup Saved!";
+        saveStatus.style.opacity = "1";
+        setTimeout(() => {
+          saveStatus.style.opacity = "0";
+        }, 2e3);
+      }
     }
   };
 }
@@ -4854,20 +5228,33 @@ async function runGuidedCalibrationSequence(requestFullscreenFirst = false) {
     }
   }
   const ctx = getOrCreateAudioContext();
-  if (performance.now() - lastBroadcastSampleTime > 650) {
-    if (!webcamRunning && isCameraAllowedInMode(getCurrentMode())) {
+  const currentMode = getCurrentMode();
+  if (performance.now() - lastBroadcastSampleTime > 650 && isCameraAllowedInMode(currentMode)) {
+    if (!faceLandmarker) {
+      const waitDeadline = performance.now() + 4e3;
+      while (!faceLandmarker && performance.now() < waitDeadline) {
+        if (calPillFace) {
+          calPillFace.textContent = "\u{1F4F7} Face: Loading AI model...";
+          calPillFace.className = "cal-pill warn";
+        }
+        await new Promise((r) => setTimeout(r, 100));
+        if (performance.now() - lastBroadcastSampleTime <= 650) break;
+      }
+    }
+    if (performance.now() - lastBroadcastSampleTime > 650 && !webcamRunning) {
       try {
         await startCamera();
       } catch (e) {
         console.warn("[Studio Calibration] Could not start camera:", e);
       }
     }
-    if (!micRunning) {
-      try {
-        await startMic();
-      } catch (e) {
-        console.warn("[Studio Calibration] Could not start mic:", e);
-      }
+  }
+  const hasIncomingAudio = Boolean(latestCalSample && (latestCalSample.audioVolume || 0) > 5e-4);
+  if (!micRunning && currentMode !== "camera" && !hasIncomingAudio) {
+    try {
+      await startMic();
+    } catch (e) {
+      console.warn("[Studio Calibration] Could not start mic:", e);
     }
   }
   step1Samples = [];
@@ -5116,6 +5503,14 @@ async function finalizeGuidedCalibration() {
   setReticleTarget(50, 50, "CALIBRATED \u2713", false, false);
   if (calHudActive) calHudActive.style.display = "none";
   if (calCardSummary) calCardSummary.style.display = "flex";
+  if (btnCalDone) {
+    btnCalDone.disabled = true;
+    btnCalDone.textContent = "\u23F3 Saving...";
+  }
+  if (calSumSubtitle) {
+    calSumSubtitle.textContent = "\u23F3 Saving your calibrated profile to settings.json...";
+    calSumSubtitle.style.color = "#94a3b8";
+  }
   const neutral = analyzeNeutralStep(step1Samples);
   const blink = analyzeBeepBlinkStep(
     step2Samples,
@@ -5137,67 +5532,96 @@ async function finalizeGuidedCalibration() {
     step4Samples,
     neutral.neutralMouth,
     neutral.neutralSmile,
-    neutral.noiseGate
+    neutral.noiseGate,
+    neutral.neutralMouthJitter || 0
   );
-  const profile = buildCalibrationProfile(neutral, blink, voiceSmile);
-  let finalThreshL = blink.blinkThresholdL;
-  let finalThreshR = blink.blinkThresholdR;
-  if (voiceSmile.smileBlinkIntrusionL && voiceSmile.smileBlinkIntrusionL > neutral.blinkOpenL) {
-    const remappedIntrusionL = remapBlinkClient(
-      voiceSmile.smileBlinkIntrusionL,
-      profile.blinkOpenL,
-      profile.blinkClosedL
-    );
-    finalThreshL = Number(Math.min(0.72, Math.max(finalThreshL, remappedIntrusionL + 0.1)).toFixed(2));
-  }
-  if (voiceSmile.smileBlinkIntrusionR && voiceSmile.smileBlinkIntrusionR > neutral.blinkOpenR) {
-    const remappedIntrusionR = remapBlinkClient(
-      voiceSmile.smileBlinkIntrusionR,
-      profile.blinkOpenR,
-      profile.blinkClosedR
-    );
-    finalThreshR = Number(Math.min(0.72, Math.max(finalThreshR, remappedIntrusionR + 0.1)).toFixed(2));
-  }
+  const merged = mergeGuidedCalibrationIntoSettings(
+    collectSettingsFromUI(),
+    neutral,
+    blink,
+    headTurn,
+    voiceSmile
+  );
+  const { settings: nextSettings, profile, finalThreshL, finalThreshR, calibratedFace, calibratedAudio } = merged;
   if (calSumBlinkRange) {
-    calSumBlinkRange.textContent = `L: ${Math.round(profile.blinkOpenL * 100)}%\u2192${Math.round(profile.blinkClosedL * 100)}% (T:${Math.round(finalThreshL * 100)}%) \u2022 R: ${Math.round(profile.blinkOpenR * 100)}%\u2192${Math.round(profile.blinkClosedR * 100)}% (T:${Math.round(finalThreshR * 100)}%)`;
+    calSumBlinkRange.textContent = calibratedFace ? `L: ${Math.round(profile.blinkOpenL * 100)}%\u2192${Math.round(profile.blinkClosedL * 100)}% (T:${finalThreshL.toFixed(2)}) \u2022 R: ${Math.round(profile.blinkOpenR * 100)}%\u2192${Math.round(profile.blinkClosedR * 100)}% (T:${finalThreshR.toFixed(2)})` : `Unchanged (no camera frames) \u2022 T:${finalThreshL.toFixed(2)} / ${finalThreshR.toFixed(2)}`;
   }
   if (calSumGlare) {
-    calSumGlare.textContent = profile.glareAssist ? "Glare Assist ON + 3D EAR" : "3D EAR Hybrid Active";
+    calSumGlare.textContent = !calibratedFace ? "Unchanged (camera inactive)" : profile.glareAssist ? "Glare Assist ON + 3D EAR" : "3D EAR Hybrid Active";
   }
   if (calSumYawCutoff) {
-    calSumYawCutoff.textContent = `\xB1${headTurn.blinkMaxHeadYaw}\xB0 (Yaw ${headTurn.yawMultiplier.toFixed(1)}x, Pitch ${headTurn.pitchMultiplier.toFixed(1)}x)`;
+    const yawMult = nextSettings.tracking.yawMultiplier ?? 1;
+    const pitchMult = nextSettings.tracking.pitchMultiplier ?? 1;
+    calSumYawCutoff.textContent = `\xB1${Math.round(nextSettings.tracking.blinkMaxHeadYaw ?? 25)}\xB0 (Yaw ${yawMult.toFixed(2)}x, Pitch ${pitchMult.toFixed(2)}x)`;
   }
   if (calSumVoice) {
     const micNote = profile.smileWeightL > 0.6 ? " \u2022 Smile L-Boost" : profile.smileWeightR > 0.6 ? " \u2022 Smile R-Boost" : "";
-    const pitchNote = profile.neutralPitchHz ? ` \u2022 Pitch ${Math.round(profile.neutralPitchHz)}Hz` : "";
-    calSumVoice.textContent = `Gate ${neutral.noiseGate.toFixed(2)} \u2022 Gain ${voiceSmile.micGain.toFixed(1)}x${pitchNote}${micNote}`;
+    const pitchNote = calibratedAudio && profile.neutralPitchHz ? ` \u2022 Pitch ${Math.round(profile.neutralPitchHz)}Hz` : !calibratedAudio ? " (mic unchanged)" : "";
+    calSumVoice.textContent = `Gate ${nextSettings.audio.noiseGate.toFixed(3)} \u2022 Gain ${nextSettings.audio.micGain.toFixed(1)}x${pitchNote}${micNote}`;
   }
-  const current = collectSettingsFromUI();
-  current.tracking.calibration = profile;
-  current.tracking.blinkThreshold = finalThreshL;
-  current.tracking.blinkThresholdL = finalThreshL;
-  current.tracking.blinkThresholdR = finalThreshR;
-  current.tracking.blinkMaxHeadYaw = headTurn.blinkMaxHeadYaw;
-  current.tracking.yawMultiplier = headTurn.yawMultiplier;
-  current.tracking.pitchMultiplier = headTurn.pitchMultiplier;
-  current.tracking.smileThreshold = voiceSmile.smileThreshold;
-  current.tracking.mouthGain = voiceSmile.mouthGain;
-  current.tracking.stabilizeBlink = true;
-  current.audio.noiseGate = neutral.noiseGate;
-  current.audio.micGain = voiceSmile.micGain;
-  activeSettings = current;
+  if (!calibratedFace && !calibratedAudio) {
+    if (calSumTitle) {
+      calSumTitle.textContent = "\u26A0\uFE0F No Camera or Mic Samples Captured";
+      calSumTitle.style.color = "#fbbf24";
+    }
+    if (calSumSubtitle) {
+      calSumSubtitle.textContent = "Start your camera or microphone first, then click Re-Run Wizard. Your existing settings were kept unchanged.";
+      calSumSubtitle.style.color = "#fcd34d";
+    }
+    if (btnCalDone) {
+      btnCalDone.disabled = false;
+      btnCalDone.textContent = "\u2713 Close";
+    }
+    return;
+  }
+  if (calSumTitle) {
+    calSumTitle.textContent = "\u2713 Setup & Glasses Calibration Complete!";
+    calSumTitle.style.color = "#4ade80";
+  }
+  activeSettings = nextSettings;
   syncSettingsToUI(activeSettings);
+  broadcastSettingsSync(activeSettings, false);
   try {
-    await fetch("/api/settings", {
+    const res = await fetch("/api/settings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(current)
+      body: JSON.stringify(nextSettings),
+      keepalive: true
     });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    const savedSettings = data?.settings || nextSettings;
+    activeSettings = savedSettings;
+    syncSettingsToUI(activeSettings);
+    broadcastSettingsSync(activeSettings, false);
     if (calibrationChannel) {
-      calibrationChannel.postMessage({ type: "calibrated_settings", settings: current });
+      calibrationChannel.postMessage({ type: "calibrated_settings", settings: activeSettings });
+    }
+    if (calSumSubtitle) {
+      const partialWarn = !calibratedFace ? " (Audio calibrated; camera was off so face settings were kept.)" : !calibratedAudio ? " (Face calibrated; mic was off so audio settings were kept.)" : "";
+      calSumSubtitle.textContent = `\u2713 Your personal profile has been tuned and saved to settings.json.${partialWarn}`;
+      calSumSubtitle.style.color = "#94a3b8";
+    }
+    if (saveStatus) {
+      saveStatus.textContent = "\u2713 Guided Setup Saved!";
+      saveStatus.style.opacity = "1";
+      setTimeout(() => {
+        saveStatus.style.opacity = "0";
+      }, 2e3);
     }
   } catch (err) {
     console.error("[Studio Calibration] Failed to save calibrated profile:", err);
+    if (calSumSubtitle) {
+      calSumSubtitle.textContent = `\u26A0\uFE0F Could not save to server (${err?.message || "network error"}). Keep Studio connected and try again.`;
+      calSumSubtitle.style.color = "#f87171";
+    }
+  } finally {
+    if (btnCalDone) {
+      btnCalDone.disabled = false;
+      btnCalDone.textContent = "\u2713 Done";
+    }
   }
 }
 if (btnGuidedCalibrate) {

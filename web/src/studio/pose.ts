@@ -17,35 +17,84 @@ export function extractEulerAngles(
   if (!matrix || matrix.length < 16) {
     return { yaw: 0, pitch: 0, roll: 0, x: 0, y: 0, z: 0 };
   }
-  const m00 = matrix[0],
+  let m00 = matrix[0],
     m10 = matrix[1],
     m20 = matrix[2];
-  const m01 = matrix[4],
+  let m01 = matrix[4],
     m11 = matrix[5],
     m21 = matrix[6];
-  const m02 = matrix[8],
+  let m02 = matrix[8],
     m12 = matrix[9],
     m22 = matrix[10];
   const m03 = matrix[12],
     m13 = matrix[13],
     m23 = matrix[14];
 
+  if (
+    !Number.isFinite(m00) ||
+    !Number.isFinite(m11) ||
+    !Number.isFinite(m22) ||
+    !Number.isFinite(m02) ||
+    !Number.isFinite(m12) ||
+    !Number.isFinite(m10)
+  ) {
+    return { yaw: 0, pitch: 0, roll: 0, x: 0, y: 0, z: 0 };
+  }
+
+  // Normalize basis columns so facial scale in MediaPipe's transformation matrix
+  // never distorts asin(-m12) or triggers gimbal singularities near profile turns.
+  const c0Len = Math.hypot(m00, m10, m20);
+  const c1Len = Math.hypot(m01, m11, m21);
+  const c2Len = Math.hypot(m02, m12, m22);
+  if (c0Len < 1e-5 || c1Len < 1e-5 || c2Len < 1e-5) {
+    return { yaw: 0, pitch: 0, roll: 0, x: 0, y: 0, z: 0 };
+  }
+  m00 /= c0Len;
+  m10 /= c0Len;
+  m20 /= c0Len;
+  m01 /= c1Len;
+  m11 /= c1Len;
+  m21 /= c1Len;
+  m02 /= c2Len;
+  m12 /= c2Len;
+  m22 /= c2Len;
+
+  // Guard against forward-hemisphere PnP inversions on extreme left/right profile occlusion:
+  // a live user facing a webcam always has positive forward Z component (m22 > 0, m11 > 0).
+  const safeM22 = Math.max(0.22, m22);
+  const safeM11 = Math.max(0.22, m11);
+
   // Tait-Bryan angles (YXZ order)
-  const pitchRad = Math.asin(-Math.max(-1, Math.min(1, m12)));
-  const yawRad = Math.atan2(m02, m22);
-  const rollRad = Math.atan2(m10, m11);
+  const pitchRad = Math.asin(-Math.max(-0.92, Math.min(0.92, m12)));
+  const yawRad = Math.atan2(m02, safeM22);
+  let rollRad = Math.atan2(m10, safeM11);
 
   const radToDeg = 180 / Math.PI;
+  let yawDeg = yawRad * radToDeg;
+  let pitchDeg = pitchRad * radToDeg;
+  let rollDeg = rollRad * radToDeg;
+
+  // Attenuate spurious PnP roll cross-coupling when cheek/eye self-occludes past 32 deg yaw
+  const absYaw = Math.abs(yawDeg);
+  if (absYaw > 32) {
+    const rollDampen = Math.max(0.35, 1.0 - (absYaw - 32) / 45);
+    rollDeg *= rollDampen;
+  }
+
+  // Physiological bounds prevent single-frame tracking glitches from flipping the avatar
+  yawDeg = Math.max(-62, Math.min(62, yawDeg));
+  pitchDeg = Math.max(-48, Math.min(48, pitchDeg));
+  rollDeg = Math.max(-45, Math.min(45, rollDeg));
 
   const normalizeZero = (v: number) => (Math.abs(v) < 1e-9 ? 0 : v);
 
   return {
-    yaw: normalizeZero(yawRad * radToDeg),
-    pitch: normalizeZero(pitchRad * radToDeg),
-    roll: normalizeZero(rollRad * radToDeg),
-    x: normalizeZero(m03),
-    y: normalizeZero(m13),
-    z: normalizeZero(m23),
+    yaw: normalizeZero(yawDeg),
+    pitch: normalizeZero(pitchDeg),
+    roll: normalizeZero(rollDeg),
+    x: normalizeZero(Number.isFinite(m03) ? m03 : 0),
+    y: normalizeZero(Number.isFinite(m13) ? m13 : 0),
+    z: normalizeZero(Number.isFinite(m23) ? m23 : 0),
   };
 }
 

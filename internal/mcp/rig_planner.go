@@ -77,6 +77,9 @@ func ResolveDirectiveForPart(partType string, customParams map[string]string) (d
 	case strings.Contains(norm, "mouth_resting") || strings.Contains(norm, "mouth_neutral") || strings.Contains(norm, "mouth_closed") || strings.Contains(norm, "closed_mouth") || strings.Contains(norm, "resting_mouth"):
 		return "[Hide {when: isMouthOpen || isSmiling}]", "top"
 
+	case strings.Contains(norm, "mouth_frown") || strings.Contains(norm, "frown"):
+		return "[Show {when: isFrowning && !isMouthOpen && !isSmiling}] [Scale {y: frown; from: 0.90; to: 1.12; pivot: top}]", "top"
+
 	case strings.Contains(norm, "mouth_smile") || strings.Contains(norm, "smile_tongue") || (strings.Contains(norm, "smile") && !strings.Contains(norm, "mouth_open")):
 		return "[Show {when: isSmiling && !isMouthOpen}] [Scale {param: smile; x: 0.35; y: 0.50; from: 0.90; to: 1.25; pivot: top}]", "top"
 
@@ -99,10 +102,10 @@ func ResolveDirectiveForPart(partType string, customParams map[string]string) (d
 		return "[Follow {yaw: -8; pitch: 4}] [Sway {pivot: top; range: 18; stiffness: 0.12; damping: 0.82}]", "top"
 
 	case strings.Contains(norm, "ahoge") || strings.Contains(norm, "tuft") || strings.Contains(norm, "antenna"):
-		return "[Sway {pivot: bottom; range: 14; stiffness: 0.20; damping: 0.82}] [Physics {stiffness: 0.18; damping: 0.82; mass: 0.4}]", "bottom"
+		return "[Sway {pivot: bottom; range: 8; stiffness: 0.22; damping: 0.86}]", "bottom"
 
 	case strings.Contains(norm, "bangs") || strings.Contains(norm, "front_hair") || strings.Contains(norm, "forelock"):
-		return "[Sway {pivot: top; range: 8; stiffness: 0.25; damping: 0.85}]", "top"
+		return "[Dist {factor: 0.08}] [Sway {pivot: top; range: 6; stiffness: 0.24; damping: 0.86}]", "top"
 
 	case strings.Contains(norm, "eyes_closed") || strings.Contains(norm, "closed_eye") || strings.Contains(norm, "eye_closed") || strings.Contains(norm, "eyelids_closed") || strings.Contains(norm, "blink"):
 		if strings.Contains(norm, "right") {

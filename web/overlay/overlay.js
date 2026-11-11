@@ -215,42 +215,122 @@ function computeMouthExclusivity(states) {
   }
   return { showNeutral: false, showSmile: false, showOpen: false };
 }
+function safeCssEscape(val) {
+  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+    return CSS.escape(val);
+  }
+  return val.replace(/([^\w-])/g, "\\$1");
+}
 function findAnchorTarget(svg, targetName, bindings = []) {
   if (!targetName || targetName === "root_svg") return svg;
-  let target = svg.querySelector(`#${CSS.escape(targetName)}`);
+  const escaped = safeCssEscape(targetName);
+  let target = svg.querySelector(`#${escaped}`);
   if (target) return target;
-  target = svg.querySelector(`[data-name="${CSS.escape(targetName)}"]`) || svg.querySelector(`[inkscape\\:label="${CSS.escape(targetName)}"]`) || svg.querySelector(`[aria-label="${CSS.escape(targetName)}"]`);
+  target = svg.querySelector(`[data-name="${escaped}"]`) || svg.querySelector(`[inkscape\\:label="${escaped}"]`) || svg.querySelector(`[aria-label="${escaped}"]`);
   if (target) return target;
-  target = svg.querySelector(`[id*="${CSS.escape(targetName)}"]`) || svg.querySelector(`[data-name*="${CSS.escape(targetName)}"]`) || svg.querySelector(`[inkscape\\:label*="${CSS.escape(targetName)}"]`);
-  if (target) return target;
-  const isHeadTarget = targetName.toLowerCase().includes("head");
+  const isHeadTarget = /^(layer_head|head|head_group|head_root)$/i.test(targetName.trim());
   if (isHeadTarget) {
+    const headNameRegex = /^(layer_head|head|head_group|head_root)$/i;
     for (const b of bindings) {
       if (b.isAccessoryBinding) continue;
-      const lowerId = (b.id || "").toLowerCase();
-      const lowerLabel = (b.label || "").toLowerCase();
-      if (lowerId.includes("head") || lowerLabel.includes("head")) {
+      const cleanId = (b.id || "").trim();
+      const labelBase = (b.label || "").replace(/\[[^\]]*\]/g, "").trim();
+      if (headNameRegex.test(cleanId) || headNameRegex.test(labelBase) || /^(head|layer_head)\b/i.test(cleanId) || /^(head|layer_head)\b/i.test(labelBase)) {
         return b.el;
       }
     }
-    target = svg.querySelector("#layer_head") || svg.querySelector("#head") || svg.querySelector('[data-name*="Head" i]') || svg.querySelector('[inkscape\\:label*="Head" i]') || svg.querySelector('[id*="Head" i]') || svg.querySelector('[id*="head" i]');
+    target = svg.querySelector("#Head_Group") || svg.querySelector("#layer_head") || svg.querySelector("#Head") || svg.querySelector("#head") || svg.querySelector('[id^="Head_Group" i]') || svg.querySelector('[data-name^="Head_Group" i]') || svg.querySelector('[data-name^="Head " i]') || svg.querySelector('[inkscape\\:label^="Head_Group" i]') || svg.querySelector('[inkscape\\:label^="Head " i]');
     if (target) return target;
   }
+  target = svg.querySelector(`[id*="${escaped}"]`) || svg.querySelector(`[data-name*="${escaped}"]`) || svg.querySelector(`[inkscape\\:label*="${escaped}"]`);
+  if (target) return target;
   return svg;
+}
+function softArcDeg(deg, maxArcDeg = 38) {
+  if (!deg || isNaN(deg)) return 0;
+  return maxArcDeg * Math.tanh(deg / maxArcDeg);
+}
+function computeNeckRollArc(rotDeg, neckLever) {
+  if (!rotDeg || !neckLever || neckLever <= 0) return { dx: 0, dy: 0 };
+  const rad = rotDeg * Math.PI / 180;
+  return {
+    dx: Math.sin(rad) * neckLever,
+    dy: (1 - Math.cos(rad)) * neckLever * 0.45
+  };
+}
+function computeTransformMirrorSign(transformStr) {
+  if (!transformStr) return 1;
+  let sign = 1;
+  const fnRegex = /(matrix|scale)\s*\(([^)]+)\)/gi;
+  let match;
+  while ((match = fnRegex.exec(transformStr)) !== null) {
+    const fn = match[1].toLowerCase();
+    const nums = match[2].split(/[\s,]+/).filter(Boolean).map(Number);
+    if (fn === "matrix" && nums.length >= 4) {
+      const det = nums[0] * nums[3] - nums[1] * nums[2];
+      if (det < 0) sign = sign === 1 ? -1 : 1;
+    } else if (fn === "scale" && nums.length >= 1) {
+      const sx = nums[0];
+      const sy = nums.length >= 2 ? nums[1] : sx;
+      if (sx * sy < 0) sign = sign === 1 ? -1 : 1;
+    }
+  }
+  return sign;
+}
+function resolveElementMirrorAndHeadX(el, localCx, localCy, svg, headNode) {
+  try {
+    if (typeof el.getCTM === "function" && typeof svg.getCTM === "function") {
+      const elCTM = el.getCTM();
+      const svgCTM = svg.getCTM();
+      if (elCTM && svgCTM) {
+        const elDet = elCTM.a * elCTM.d - elCTM.b * elCTM.c;
+        const svgDet = svgCTM.a * svgCTM.d - svgCTM.b * svgCTM.c;
+        if (Math.abs(elDet) > 1e-6 && Math.abs(svgDet) > 1e-6) {
+          const mirrorSign = elDet * svgDet < 0 ? -1 : 1;
+          const refCTM = headNode && headNode !== svg && headNode.getCTM ? headNode.getCTM() : svgCTM;
+          if (refCTM && typeof refCTM.inverse === "function") {
+            const refDet = refCTM.a * refCTM.d - refCTM.b * refCTM.c;
+            if (Math.abs(refDet) > 1e-6) {
+              const rel = refCTM.inverse().multiply(elCTM);
+              const hx = rel.a * localCx + rel.c * localCy + rel.e;
+              if (!isNaN(hx) && isFinite(hx)) {
+                return { mirrorSign, headSpaceCx: hx };
+              }
+            }
+          }
+          return { mirrorSign, headSpaceCx: localCx };
+        }
+      }
+    }
+  } catch {
+  }
+  let sign = 1;
+  let cur = el;
+  while (cur && cur !== svg && cur.tagName && cur.tagName.toLowerCase() !== "svg") {
+    const tAttr = cur.getAttribute("transform");
+    if (tAttr && computeTransformMirrorSign(tAttr) === -1) {
+      sign = sign === 1 ? -1 : 1;
+    }
+    cur = cur.parentElement;
+  }
+  return { mirrorSign: sign, headSpaceCx: localCx };
 }
 function classifyRigBindings25D(svg, bindings, fallbackCenter) {
   let headCenterCx = 0;
   let headHalfWidth = 100;
-  let headNeckCy = 0;
+  let headTopY = 0;
+  let headHeight = 200;
   const headNode = findAnchorTarget(svg, "layer_head", bindings);
+  let skullBaseEl = null;
   if (headNode && headNode !== svg) {
     try {
-      const skullBase = headNode.querySelector("#Head_Base_Group, #Head, #head_base, #face_base, #ellipse7") || headNode;
-      const hb = skullBase.getBBox();
+      skullBaseEl = headNode.querySelector("#Head_Base_Group, #Head, #head_base, #face_base, #ellipse7") || headNode;
+      const hb = skullBaseEl.getBBox();
       if (hb && hb.width > 0) {
         headCenterCx = hb.x + hb.width / 2;
         headHalfWidth = Math.max(20, hb.width / 2);
-        headNeckCy = hb.y + hb.height * 0.88;
+        headTopY = hb.y;
+        headHeight = Math.max(40, hb.height);
       }
     } catch {
     }
@@ -258,37 +338,85 @@ function classifyRigBindings25D(svg, bindings, fallbackCenter) {
   if (headCenterCx === 0 && fallbackCenter) {
     headCenterCx = fallbackCenter.x;
     headHalfWidth = Math.max(40, fallbackCenter.x * 0.35);
-    headNeckCy = fallbackCenter.y * 1.15;
+    headTopY = fallbackCenter.y - 110;
+    headHeight = 220;
+  }
+  if (headNode && headNode !== svg && headNode.children) {
+    const faceSiblingRegex = /\b(brows?|eyebrows?|nose|snout|cheeks?|freckles?|whiskers?|glasses)\b/i;
+    Array.from(headNode.children).forEach((child) => {
+      const gChild = child;
+      if (!gChild || gChild === skullBaseEl || gChild.classList?.contains("svgtuber-accessory")) return;
+      if (bindings.some((existing) => existing.el === gChild || gChild.contains(existing.el) || existing.el.contains(gChild))) {
+        return;
+      }
+      const rawMeta = `${gChild.id || ""} ${gChild.getAttribute("inkscape:label") || ""} ${gChild.getAttribute("data-name") || ""}`;
+      if (!faceSiblingRegex.test(rawMeta)) return;
+      try {
+        const cb = gChild.getBBox();
+        if (cb && (cb.width > 0 || cb.height > 0)) {
+          bindings.push({
+            el: gChild,
+            id: gChild.id || "face_auto",
+            label: rawMeta.trim(),
+            cx: cb.x + cb.width / 2,
+            cy: cb.y + cb.height / 2,
+            bbox: { x: cb.x, y: cb.y, width: cb.width, height: cb.height },
+            baseTransform: gChild.getAttribute("transform") || "",
+            directives: []
+          });
+        }
+      } catch {
+      }
+    });
   }
   for (const b of bindings) {
     const lowerId = (b.id || "").toLowerCase();
     const lowerLabel = (b.label || "").toLowerCase();
     b._isHeadRoot = Boolean(headNode && headNode !== svg && b.el === headNode) || lowerId === "head" || lowerId === "layer_head" || lowerId === "head_group" || lowerLabel.startsWith("head ") || lowerLabel.startsWith("head[") || lowerLabel.startsWith("head_group");
+    const hasExplicitFollow = b.directives.some((d) => {
+      const t = (d.type || d.Type || d.name || "").toLowerCase().trim();
+      return t === "follow";
+    });
+    b._isBodyRoot = !b._isHeadRoot && !b.isAccessoryBinding && !hasExplicitFollow && (lowerId === "layer_body" || lowerId === "body" || lowerId === "body_group" || lowerId === "torso" || lowerLabel.startsWith("body ") || lowerLabel.startsWith("body[") || lowerLabel.startsWith("body_group"));
   }
   const initialCount = bindings.length;
   for (let idx = 0; idx < initialCount; idx++) {
     const b = bindings[idx];
-    if (b._isHeadRoot) {
-      b._partRole = "head_root";
-      b._sideOffset = 0;
-      b._scaleCy = b.cy;
-      continue;
-    }
-    b._scaleCy = b.cy;
-    let visualCx = b.cx;
+    let localCx = b.cx;
+    let localCy = b.cy;
     if (b.bbox && b.bbox.width > 0) {
-      visualCx = b.bbox.x + b.bbox.width / 2;
+      localCx = b.bbox.x + b.bbox.width / 2;
+      localCy = b.bbox.y + b.bbox.height / 2;
     } else {
       try {
         const eb = b.el.getBBox();
         if (eb && eb.width > 0) {
           b.bbox = { x: eb.x, y: eb.y, width: eb.width, height: eb.height };
-          visualCx = eb.x + eb.width / 2;
+          localCx = eb.x + eb.width / 2;
+          localCy = eb.y + eb.height / 2;
         }
       } catch {
       }
     }
-    b._sideOffset = Math.max(-1, Math.min(1, (visualCx - headCenterCx) / headHalfWidth));
+    const { mirrorSign, headSpaceCx } = resolveElementMirrorAndHeadX(b.el, localCx, localCy, svg, headNode);
+    b._mirrorSign = mirrorSign;
+    if (b._isHeadRoot) {
+      b._partRole = "head_root";
+      b._sideOffset = 0;
+      b._scaleCy = b.cy;
+      const neckBaseY = headTopY + headHeight * 0.88;
+      if (b.cy < headTopY + headHeight * 0.75) {
+        b._neckLever = Math.min(22, Math.max(0, (neckBaseY - b.cy) * 0.18));
+      } else {
+        b._neckLever = 0;
+      }
+      continue;
+    }
+    b._scaleCy = b.cy;
+    b._sideOffset = Math.max(-1, Math.min(1, (headSpaceCx - headCenterCx) / headHalfWidth));
+    b._bilateralWide = Boolean(
+      b.bbox && b.bbox.width > headHalfWidth * 1.3 && Math.abs(b._sideOffset) < 0.2
+    );
     const inHead = Boolean(headNode && headNode !== svg && headNode.contains(b.el));
     if (!inHead) {
       b._partRole = "other";
@@ -311,7 +439,7 @@ function classifyRigBindings25D(svg, bindings, fallbackCenter) {
         if (dpBBox && dpBBox.width > 0) {
           const dpCx = dpBBox.x + dpBBox.width / 2;
           const dpHalfW = Math.max(20, dpBBox.width / 2);
-          b._sideOffset = Math.max(-1, Math.min(1, (visualCx - dpCx) / dpHalfW));
+          b._sideOffset = Math.max(-1, Math.min(1, (localCx - dpCx) / dpHalfW));
         }
       } else {
         b._partRole = "other";
@@ -327,7 +455,12 @@ function classifyRigBindings25D(svg, bindings, fallbackCenter) {
       return t === "sway";
     });
     const lowerCombined = `${(b.id || "").toLowerCase()} ${(b.label || "").toLowerCase()}`;
-    if (hasDist) {
+    const isHairLike = /hair|bang|forelock|ahoge|braid|mane|ponytail|twintail/.test(lowerCombined);
+    const isBackHair = /back.?hair|hair.?back|behind/.test(lowerCombined);
+    if (isBackHair) {
+      b._partRole = "other";
+      b._isBackOfHead = true;
+    } else if (hasDist && !isHairLike) {
       b._partRole = "face_dist";
       b._scaleCy = b.cy;
       const nostrils = b.el.querySelectorAll('[id*="Nostril" i], [id*="nostril" i]');
@@ -341,6 +474,7 @@ function classifyRigBindings25D(svg, bindings, fallbackCenter) {
             const dpBBox = b.bbox;
             const dpCx = dpBBox && dpBBox.width > 0 ? dpBBox.x + dpBBox.width / 2 : headCenterCx;
             const dpHalfW = dpBBox && dpBBox.width > 0 ? Math.max(20, dpBBox.width / 2) : headHalfWidth;
+            const subInfo = resolveElementMirrorAndHeadX(nEl, nCx, nCy, svg, headNode);
             bindings.push({
               el: nEl,
               id: nEl.id || "nostril",
@@ -351,6 +485,7 @@ function classifyRigBindings25D(svg, bindings, fallbackCenter) {
               baseTransform: nEl.getAttribute("transform") || "",
               directives: [],
               _isHeadRoot: false,
+              _mirrorSign: subInfo.mirrorSign,
               _partRole: "snout_sub",
               _scaleCy: nCy,
               _sideOffset: Math.max(-1, Math.min(1, (nCx - dpCx) / dpHalfW))
@@ -359,6 +494,8 @@ function classifyRigBindings25D(svg, bindings, fallbackCenter) {
         } catch {
         }
       });
+    } else if (isHairLike && !hasSway && Math.abs(b._sideOffset || 0) < 0.35) {
+      b._partRole = "hair_front";
     } else if (hasSway || /ear|horn|antenn|braid|hair_side|ahoge|top_accessory|forelock/.test(lowerCombined)) {
       b._partRole = "ear_or_horn";
     } else {
@@ -374,6 +511,7 @@ function compute25DPerspective(opts) {
   const pitchRad = pitch * Math.PI / 180;
   const sinYaw = Math.sin(yawRad);
   const cosYaw = Math.cos(yawRad);
+  const sinPitch = Math.sin(pitchRad);
   const cosPitch = Math.cos(pitchRad);
   let sx = 1;
   let sy = 1;
@@ -385,40 +523,44 @@ function compute25DPerspective(opts) {
   const role = opts.partRole || (opts.isHeadRoot ? "head_root" : opts.distFactor ? "face_dist" : "other");
   if (amt > 0) {
     if (role === "head_root") {
-      sx *= 1 - (1 - cosYaw) * 0.18 * amt;
-      sy *= 1 - (1 - cosPitch) * 0.12 * amt;
-      skewY += -(yaw / 25) * (pitch / 20) * 1.8 * amt;
-      extraTx += -yaw * 0.12 * amt;
+      sx *= 1 - (1 - cosYaw) * 0.13 * amt;
+      sy *= 1 - (1 - cosPitch) * 0.09 * amt;
+      skewY += -sinYaw * sinPitch * 2.2 * amt;
+      extraTx += -sinYaw * 2.2 * amt;
     } else if (role === "ear_or_horn") {
-      const asymK = side * sinYaw >= 0 ? 0.5 : 0.18;
-      const autoScale = 1 - side * sinYaw * asymK * amt - (1 - cosYaw) * 0.1 * amt;
-      sx *= Math.max(0.55, Math.min(1.2, autoScale));
-      skewY += -side * (pitch / 20) * 3.5 * amt;
+      const asymK = side * sinYaw >= 0 ? 0.38 : 0.14;
+      const autoScale = 1 - side * sinYaw * asymK * amt - (1 - cosYaw) * 0.05 * amt;
+      sx *= Math.max(0.6, Math.min(1.16, autoScale));
+      skewY += -side * sinPitch * 4.5 * amt;
+    } else if (role === "hair_front") {
+      sx *= Math.max(0.8, 1 - (1 - cosYaw) * 0.06 * amt);
     } else if (role === "face_feature") {
-      extraTx += yaw * 0.068 * 2.2 * amt - side * (1 - cosYaw) * 5 * amt;
-      extraTy += pitch * 0.18 * amt - (1 - cosYaw) * 12 * amt;
-      const asymK = side * sinYaw >= 0 ? 0.38 : 0.16;
-      const autoScale = 1 - side * sinYaw * asymK * amt - (1 - cosYaw) * 0.1 * amt;
-      sx *= Math.max(0.62, Math.min(1.18, autoScale));
-      sy *= 1 - (1 - cosPitch) * 0.1 * amt;
-      skewY += -(yaw / 25) * (pitch / 20) * 1.5 * amt;
+      const wrapX = opts.bilateralWide ? 1.8 : 3.2;
+      extraTx += sinYaw * wrapX * amt - side * (1 - cosYaw) * 3.8 * amt;
+      extraTy += sinPitch * 2.8 * amt;
+      const asymK = side * sinYaw >= 0 ? 0.32 : 0.12;
+      const centerFore = opts.bilateralWide ? 0.14 : 0.05;
+      const autoScale = 1 - side * sinYaw * asymK * amt - (1 - cosYaw) * centerFore * amt;
+      sx *= Math.max(0.66, Math.min(1.14, autoScale));
+      sy *= 1 - (1 - cosPitch) * 0.06 * amt;
+      skewY += -sinYaw * sinPitch * 1.2 * amt;
     } else if (role === "face_dist") {
       const df = opts.distFactor !== void 0 ? opts.distFactor : 0.14;
-      extraTx += yaw * (df * 0.2) * amt;
-      extraTy += pitch * (df * 0.55) * amt - (1 - cosYaw) * 22 * amt;
-      const autoScale = 1 - (1 - cosYaw) * 0.2 * amt;
-      sx *= Math.max(0.74, Math.min(1.1, autoScale));
-      sy *= 1 - (1 - cosPitch) * 0.14 * amt;
+      extraTx += sinYaw * (df * 8) * amt;
+      extraTy += sinPitch * (df * 10) * amt - (1 - cosYaw) * 2.2 * amt;
+      const autoScale = 1 - (1 - cosYaw) * 0.12 * amt;
+      sx *= Math.max(0.78, Math.min(1.08, autoScale));
+      sy *= 1 - (1 - cosPitch) * 0.09 * amt;
     } else if (role === "snout_sub") {
-      extraTx += -side * (1 - cosYaw) * 3 * amt;
-      const asymK = side * sinYaw >= 0 ? 0.4 : 0.16;
-      const autoScale = 1 - side * sinYaw * asymK * amt - (1 - cosYaw) * 0.06 * amt;
-      sx *= Math.max(0.6, Math.min(1.16, autoScale));
+      extraTx += -side * (1 - cosYaw) * 2.5 * amt;
+      const asymK = side * sinYaw >= 0 ? 0.36 : 0.14;
+      const autoScale = 1 - side * sinYaw * asymK * amt - (1 - cosYaw) * 0.04 * amt;
+      sx *= Math.max(0.64, Math.min(1.14, autoScale));
     } else {
-      const asymK = side * sinYaw >= 0 ? 0.35 : 0.18;
-      const autoScale = 1 - side * sinYaw * asymK * amt - (1 - cosYaw) * 0.12 * amt;
-      sx *= Math.max(0.58, Math.min(1.22, autoScale));
-      skewY += -(yaw / 25) * (pitch / 20) * 2.5 * amt;
+      const asymK = side * sinYaw >= 0 ? 0.28 : 0.14;
+      const autoScale = 1 - side * sinYaw * asymK * amt - (1 - cosYaw) * 0.08 * amt;
+      sx *= Math.max(0.64, Math.min(1.16, autoScale));
+      skewY += -sinYaw * sinPitch * 1.8 * amt;
     }
   }
   if (opts.foreshorten !== void 0 && !isNaN(opts.foreshorten) && opts.foreshorten !== 0) {
@@ -429,11 +571,11 @@ function compute25DPerspective(opts) {
     const pScale = 1 - side * sinYaw * opts.persp;
     sx *= Math.max(0.55, Math.min(1.3, pScale));
   }
-  if (opts.skewXDeg !== void 0 && !isNaN(opts.skewXDeg) && !isNaN(opts.skewXDeg) && opts.skewXDeg !== 0) {
-    skewX += yaw / 25 * opts.skewXDeg;
+  if (opts.skewXDeg !== void 0 && !isNaN(opts.skewXDeg) && opts.skewXDeg !== 0) {
+    skewX += sinYaw * 2.3 * opts.skewXDeg;
   }
   if (opts.skewYDeg !== void 0 && !isNaN(opts.skewYDeg) && opts.skewYDeg !== 0) {
-    skewY += pitch / 20 * opts.skewYDeg;
+    skewY += sinPitch * 2.9 * opts.skewYDeg;
   }
   return { sx, sy, skewX, skewY, extraTx, extraTy };
 }
@@ -454,6 +596,269 @@ function formatPivotScaleSkewTransform(sx, sy, skewX, skewY, cx, cy) {
   }
   inner.push(`translate(${(-cx).toFixed(2)}, ${(-cy).toFixed(2)})`);
   return inner.join(" ");
+}
+function computeSphericalEyePaths(metrics, closure, squint = 0) {
+  const c = Math.max(0, Math.min(1, isNaN(closure) ? 0 : closure));
+  const q = Math.max(0, Math.min(1, isNaN(squint) ? 0 : squint));
+  const { side, bx, by, bw, bh } = metrics;
+  const hasFilledLash = Boolean(metrics.hasFilledLash);
+  const wingOuter = metrics.wingOuter !== void 0 ? metrics.wingOuter : bw * 0.045;
+  const wingInner = metrics.wingInner !== void 0 ? metrics.wingInner : bw * 0.015;
+  const lashThick = metrics.lashThickness !== void 0 ? metrics.lashThickness : Math.max(3.5, bh * 0.155);
+  const dir = side === "left" ? 1 : -1;
+  const xOuterBase = side === "left" ? bx : bx + bw;
+  const xInnerBase = side === "left" ? bx + bw : bx;
+  const corneaBulge = Math.sin(Math.PI * c) * (bw * 0.018);
+  const xOuter = xOuterBase - dir * corneaBulge;
+  const xInner = xInnerBase + dir * (corneaBulge * 0.5);
+  const W = Math.abs(xInner - xOuter);
+  const yEqBase = by + bh * 0.548;
+  const yOuter = yEqBase + bh * 0.042 * c - bh * 0.02 * q;
+  const yInner = by + bh * 0.535 + bh * 0.015 * c - bh * 0.015 * q;
+  const yEq = 0.5 * (yOuter + yInner);
+  const yBotOpen = by + bh;
+  const yClosedApex = yEq + (yBotOpen - yEqBase) * 0.68;
+  const squintLift = q * (yBotOpen - yEqBase) * 0.42;
+  const closeLift = Math.pow(c, 2) * Math.max(0, yBotOpen - squintLift - yClosedApex);
+  const yLowerApex = yBotOpen - squintLift - closeLift;
+  const phi0 = 48 * Math.PI / 180;
+  const phi1 = -48 * Math.PI / 180;
+  const phi = phi0 + (phi1 - phi0) * c;
+  const u = (Math.sin(phi0) - Math.sin(phi)) / (Math.sin(phi0) - Math.sin(phi1));
+  const yLashBotOpen = hasFilledLash ? by + bh * 0.115 : by + bh * 0.02;
+  const yUpperBotApex = Math.min(yLowerApex, yLashBotOpen + (yLowerApex - yLashBotOpen) * u);
+  const dyLow = 4 / 3 * (yLowerApex - yEq);
+  const dyUpBot = 4 / 3 * (yUpperBotApex - yEq);
+  const curThick = lashThick * (1 - 0.28 * c);
+  const yApertureTopApex = Math.min(
+    yLowerApex,
+    hasFilledLash ? yUpperBotApex - curThick * 0.42 : yUpperBotApex
+  );
+  const dyApTop = 4 / 3 * (yApertureTopApex - yEq);
+  const hOuter = 0.13 + 0.12 * c;
+  const hInner = 0.87 - 0.13 * c;
+  const xC1 = xOuter + dir * hOuter * W;
+  const xC2 = xOuter + dir * hInner * W;
+  const f = (n) => n.toFixed(2);
+  const apertureD = `M${f(xOuter)} ${f(yOuter)} C${f(xC1)} ${f(yOuter + dyApTop * 0.96)} ${f(xC2)} ${f(yInner + dyApTop * 1.02)} ${f(xInner)} ${f(yInner)} C${f(xC2)} ${f(yInner + dyLow * 1.02)} ${f(xC1)} ${f(yOuter + dyLow * 0.96)} ${f(xOuter)} ${f(yOuter)} Z`;
+  const xLashOuter = xOuter - dir * wingOuter;
+  const yLashOuter = yOuter + 0.5 - 1.2 * c;
+  const xLashInner = xInner + dir * wingInner;
+  const yLashInner = yInner - 0.4;
+  const xLashBotOuter = xOuter - dir * (wingOuter * 0.35);
+  const yLashBotOuter = yOuter + 0.9;
+  const yUpperTopApex = yUpperBotApex - curThick;
+  const dyUpTop = 4 / 3 * (yUpperTopApex - yEq);
+  const lashSpan = Math.abs(xLashInner - xLashOuter);
+  const xLC1 = xLashOuter + dir * (hOuter + 0.02) * lashSpan;
+  const xLC2 = xLashOuter + dir * (hInner - 0.02) * lashSpan;
+  const lashCrescentD = `M${f(xLashOuter)} ${f(yLashOuter)} C${f(xLC1)} ${f(yLashOuter + dyUpTop * 0.96)} ${f(xLC2)} ${f(yLashInner + dyUpTop * 1.02)} ${f(xLashInner)} ${f(yLashInner)} C${f(xC2)} ${f(yInner + dyUpBot * 1.02)} ${f(xC1)} ${f(yOuter + dyUpBot * 0.96)} ${f(xLashBotOuter)} ${f(yLashBotOuter)} Z`;
+  const lidStrokeD = `M${f(xLashOuter)} ${f(yLashOuter)} C${f(xC1)} ${f(yOuter + dyUpBot * 0.98)} ${f(xC2)} ${f(yInner + dyUpBot * 1.02)} ${f(xLashInner)} ${f(yLashInner)}`;
+  const shadowBand = bh * 0.14 * (1 - 0.45 * c);
+  const yShadowBotApex = Math.min(yLowerApex, yUpperBotApex + shadowBand);
+  const dyShadowBot = 4 / 3 * (yShadowBotApex - yEq);
+  const shadowD = `M${f(xOuter)} ${f(yOuter)} C${f(xC1)} ${f(yOuter + dyApTop * 0.96)} ${f(xC2)} ${f(yInner + dyApTop * 1.02)} ${f(xInner)} ${f(yInner)} C${f(xC2)} ${f(yInner + dyShadowBot * 1.02)} ${f(xC1)} ${f(yOuter + dyShadowBot * 0.96)} ${f(xOuter)} ${f(yOuter)} Z`;
+  const xCreaseOuter = xOuter + dir * 0.09 * W;
+  const xCreaseInner = xInner - dir * 0.06 * W;
+  const yCreaseEnds = by - bh * 0.13 + bh * 0.54 * c;
+  const yCreaseApex = yUpperTopApex - bh * (0.21 - 0.12 * c);
+  const dyCrease = 4 / 3 * (yCreaseApex - yCreaseEnds);
+  const creaseD = `M${f(xCreaseOuter)} ${f(yCreaseEnds)} C${f(xOuter + dir * 0.3 * W)} ${f(yCreaseEnds + dyCrease)} ${f(xOuter + dir * 0.68 * W)} ${f(yCreaseEnds + dyCrease)} ${f(xCreaseInner)} ${f(yCreaseEnds + 0.6)}`;
+  const xBotOuter = xOuter + dir * 0.18 * W;
+  const xBotInner = xInner - dir * 0.15 * W;
+  const yBotEnds = yLowerApex - bh * 0.04 * (1 - c);
+  const dyBotStroke = 4 / 3 * (yLowerApex + 0.8 - yBotEnds);
+  const bottomLidD = `M${f(xBotOuter)} ${f(yBotEnds)} C${f(xOuter + dir * 0.38 * W)} ${f(yBotEnds + dyBotStroke)} ${f(xOuter + dir * 0.64 * W)} ${f(yBotEnds + dyBotStroke)} ${f(xBotInner)} ${f(yBotEnds - 1.2)}`;
+  return {
+    apertureD,
+    lashCrescentD,
+    lidStrokeD,
+    shadowD,
+    creaseD,
+    bottomLidD,
+    yEq,
+    yUpperBotApex,
+    yLowerApex
+  };
+}
+
+// web/src/overlay/physics.ts
+function stepDampedSpring(current, velocity, target, omega, zeta, dtSec) {
+  const dt = Math.min(0.1, Math.max(5e-4, dtSec));
+  const w = Math.max(0.5, omega);
+  const z = Math.max(0.05, Math.min(2, zeta));
+  const err = current - target;
+  if (Math.abs(err) < 1e-5 && Math.abs(velocity) < 1e-4) {
+    return { position: target, velocity: 0 };
+  }
+  if (z >= 0.999) {
+    const expTerm2 = Math.exp(-w * dt);
+    const c = velocity + w * err;
+    const nextPos2 = target + (err + c * dt) * expTerm2;
+    const nextVel2 = (velocity - c * w * dt) * expTerm2;
+    if (Math.abs(nextPos2 - target) < 1e-5 && Math.abs(nextVel2) < 1e-4) {
+      return { position: target, velocity: 0 };
+    }
+    return { position: nextPos2, velocity: nextVel2 };
+  }
+  const wd = w * Math.sqrt(1 - z * z);
+  const expTerm = Math.exp(-z * w * dt);
+  const cosTerm = Math.cos(wd * dt);
+  const sinTerm = Math.sin(wd * dt);
+  const c1 = err;
+  const c2 = (velocity + z * w * err) / wd;
+  const nextPos = target + expTerm * (c1 * cosTerm + c2 * sinTerm);
+  const nextVel = expTerm * ((c2 * wd - z * w * c1) * cosTerm - (c1 * wd + z * w * c2) * sinTerm);
+  if (Math.abs(nextPos - target) < 1e-5 && Math.abs(nextVel) < 1e-4) {
+    return { position: target, velocity: 0 };
+  }
+  return { position: nextPos, velocity: nextVel };
+}
+function mapLegacySpringParams(stiffness = 0.18, damping = 0.82, mass = 0.5) {
+  const safeK = Math.max(0.02, Math.min(1, isNaN(stiffness) ? 0.18 : stiffness));
+  const safeMass = Math.max(0.15, Math.min(2.5, isNaN(mass) ? 0.5 : mass));
+  const safeDamp = isNaN(damping) ? 0.82 : damping;
+  const massScale = Math.sqrt(0.5 / safeMass);
+  const omega = Math.max(5.5, Math.min(24, (6 + Math.sqrt(safeK) * 17.5) * massScale));
+  const zeta = Math.max(0.65, Math.min(0.96, safeDamp * 0.97));
+  return { omega, zeta };
+}
+function stepBounceEnvelope(currentEnv, active, dtSec, attackRate = 28, releaseRate = 11) {
+  const safeDt = Math.min(0.1, Math.max(1e-3, dtSec));
+  const target = active ? 1 : 0;
+  const rate = active ? attackRate : releaseRate;
+  const alpha = 1 - Math.exp(-rate * safeDt);
+  const next = currentEnv + (target - currentEnv) * alpha;
+  if (!active && next < 4e-3) return 0;
+  if (active && next > 0.998) return 1;
+  return next;
+}
+var POSE_NUMERIC_KEYS = [
+  "headYaw",
+  "headPitch",
+  "headRoll",
+  "headX",
+  "headY",
+  "headZ"
+];
+var SMOOTH_EXPR_NUMERIC_KEYS = [
+  "eyeX",
+  "eyeY",
+  "smile",
+  "browUp",
+  "browL",
+  "browR",
+  "cheekPuff",
+  "mouthPucker",
+  "frown",
+  "jawX",
+  "noseSneer",
+  "eyeSquintL",
+  "eyeSquintR",
+  "eyeSquint"
+];
+var LIP_SYNC_NUMERIC_KEYS = [
+  "blinkL",
+  "blinkR",
+  "mouthOpen",
+  "tongueOut",
+  "audioVolume",
+  "audioPitch",
+  "visemeA",
+  "visemeI",
+  "visemeU",
+  "visemeE",
+  "visemeO"
+];
+function createSmoothedPoseState() {
+  return {
+    initialized: false,
+    values: {},
+    velocities: {},
+    deltaYaw: 0,
+    deltaPitch: 0,
+    deltaRoll: 0,
+    deltaVol: 0
+  };
+}
+function stepSmoothedPose(state, target, dtSec, smoothingMult = 1) {
+  const safeDt = Math.min(0.1, Math.max(1e-3, dtSec));
+  const mult = smoothingMult > 0 ? smoothingMult : 1;
+  if (!state.initialized) {
+    for (const k of POSE_NUMERIC_KEYS) {
+      const v = target[k];
+      if (typeof v === "number" && !isNaN(v)) {
+        state.values[k] = v;
+        state.velocities[k] = 0;
+      }
+    }
+    for (const k of SMOOTH_EXPR_NUMERIC_KEYS) {
+      const v = target[k];
+      if (typeof v === "number" && !isNaN(v)) {
+        state.values[k] = v;
+        state.velocities[k] = 0;
+      }
+    }
+    for (const k of LIP_SYNC_NUMERIC_KEYS) {
+      const v = target[k];
+      if (typeof v === "number" && !isNaN(v)) {
+        state.values[k] = v;
+        state.velocities[k] = 0;
+      }
+    }
+    state.initialized = true;
+    state.deltaYaw = 0;
+    state.deltaPitch = 0;
+    state.deltaRoll = 0;
+    state.deltaVol = 0;
+    return { ...target };
+  }
+  const poseOmega = 18 / mult;
+  const exprOmega = 28 / Math.sqrt(mult);
+  const lipOmega = 48 / Math.pow(mult, 0.25);
+  const prevYaw = state.values.headYaw ?? (target.headYaw || 0);
+  const prevPitch = state.values.headPitch ?? (target.headPitch || 0);
+  const prevRoll = state.values.headRoll ?? (target.headRoll || 0);
+  const prevVol = state.values.audioVolume ?? (target.audioVolume || 0);
+  const out = { ...target };
+  for (const k of POSE_NUMERIC_KEYS) {
+    const tv = target[k];
+    if (typeof tv === "number" && !isNaN(tv)) {
+      const cur = state.values[k] !== void 0 ? state.values[k] : tv;
+      const vel = state.velocities[k] || 0;
+      const stepped = stepDampedSpring(cur, vel, tv, poseOmega, 1, safeDt);
+      state.values[k] = stepped.position;
+      state.velocities[k] = stepped.velocity;
+      out[k] = stepped.position;
+    }
+  }
+  for (const k of SMOOTH_EXPR_NUMERIC_KEYS) {
+    const tv = target[k];
+    if (typeof tv === "number" && !isNaN(tv)) {
+      const cur = state.values[k] !== void 0 ? state.values[k] : tv;
+      const vel = state.velocities[k] || 0;
+      const stepped = stepDampedSpring(cur, vel, tv, exprOmega, 1, safeDt);
+      state.values[k] = stepped.position;
+      state.velocities[k] = stepped.velocity;
+      out[k] = stepped.position;
+    }
+  }
+  for (const k of LIP_SYNC_NUMERIC_KEYS) {
+    const tv = target[k];
+    if (typeof tv === "number" && !isNaN(tv)) {
+      const cur = state.values[k] !== void 0 ? state.values[k] : tv;
+      const vel = state.velocities[k] || 0;
+      const stepped = stepDampedSpring(cur, vel, tv, lipOmega, 1, safeDt);
+      state.values[k] = stepped.position;
+      state.velocities[k] = stepped.velocity;
+      out[k] = stepped.position;
+    }
+  }
+  state.deltaYaw = (state.values.headYaw ?? 0) - prevYaw;
+  state.deltaPitch = (state.values.headPitch ?? 0) - prevPitch;
+  state.deltaRoll = (state.values.headRoll ?? 0) - prevRoll;
+  state.deltaVol = Math.max(0, (state.values.audioVolume ?? 0) - prevVol);
+  return out;
 }
 
 // web/src/overlay/accessories.ts
@@ -482,6 +887,7 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
   let reconnectTimer = null;
   let activeRigBindings = [];
   let boundMouthNeutral = null;
+  let boundMouthNeutralBaseTransform = "";
   let boundMouthSmile = null;
   let boundMouthOpen = null;
   let boundMouthOpenBaseTransform = "";
@@ -505,6 +911,8 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
   let boundEyeClosedL = null;
   let boundEyeOpenR = null;
   let boundEyeClosedR = null;
+  let sphericalEyeL = null;
+  let sphericalEyeR = null;
   let activeExpressions = {};
   let activeAccessories = [];
   const accessorySVGCache = /* @__PURE__ */ new Map();
@@ -655,6 +1063,7 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
     const accessoryBindings = activeRigBindings.filter((b) => b.isAccessoryBinding);
     activeRigBindings = [];
     boundMouthNeutral = null;
+    boundMouthNeutralBaseTransform = "";
     boundMouthSmile = null;
     boundMouthOpen = null;
     boundMouthOpenBaseTransform = "";
@@ -672,6 +1081,8 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
     boundEyeClosedL = null;
     boundEyeOpenR = null;
     boundEyeClosedR = null;
+    sphericalEyeL = null;
+    sphericalEyeR = null;
     if (!rigDef || !rigDef.elements || rigDef.elements.length === 0) {
       activeRigBindings = accessoryBindings;
       return;
@@ -701,6 +1112,7 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
       const lowerLabel = (elem.label || "").toLowerCase();
       if (lowerId === "mouth_neutral" || lowerId === "mouth_resting_group" || lowerLabel.includes("mouth neutral") || lowerLabel.includes("mouth_resting")) {
         boundMouthNeutral = el;
+        boundMouthNeutralBaseTransform = el.getAttribute("transform") || "";
       }
       if (lowerId === "mouth_smile" || lowerId === "mouth_smile_group" || lowerLabel.includes("mouth smile") || lowerLabel.includes("mouth_smile")) {
         boundMouthSmile = el;
@@ -728,10 +1140,27 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
       }
       if (lowerId === "eyes_open" || lowerLabel.includes("eyes open")) boundEyesOpen = el;
       if (lowerId === "eyes_closed" || lowerLabel.includes("eyes closed")) boundEyesClosed = el;
-      if (lowerId === "eye_open_left" || lowerLabel.includes("left eye open")) boundEyeOpenL = el;
-      if (lowerId === "eye_closed_left" || lowerLabel.includes("left eye closed")) boundEyeClosedL = el;
-      if (lowerId === "eye_open_right" || lowerLabel.includes("right eye open")) boundEyeOpenR = el;
-      if (lowerId === "eye_closed_right" || lowerLabel.includes("right eye closed")) boundEyeClosedR = el;
+      if (lowerId === "eye_open_left" || lowerId === "eye_open_left_group" || lowerLabel.includes("left eye open") || lowerLabel.includes("eye_open_left")) {
+        boundEyeOpenL = el;
+      }
+      if (lowerId === "eye_closed_left" || lowerId === "eye_closed_left_group" || lowerLabel.includes("left eye closed") || lowerLabel.includes("eye_closed_left")) {
+        boundEyeClosedL = el;
+      }
+      if (lowerId === "eye_open_right" || lowerId === "eye_open_right_group" || lowerLabel.includes("right eye open") || lowerLabel.includes("eye_open_right")) {
+        boundEyeOpenR = el;
+      }
+      if (lowerId === "eye_closed_right" || lowerId === "eye_closed_right_group" || lowerLabel.includes("right eye closed") || lowerLabel.includes("eye_closed_right")) {
+        boundEyeClosedR = el;
+      }
+      if (el.dataset.svgtuberBaseTransform === void 0) {
+        el.dataset.svgtuberBaseTransform = elem.transform || el.getAttribute("transform") || "";
+      }
+      const baseTransform = elem.transform || el.dataset.svgtuberBaseTransform || "";
+      if (baseTransform) {
+        el.setAttribute("transform", baseTransform);
+      } else {
+        el.removeAttribute("transform");
+      }
       let cx = 0, cy = 0;
       let measuredBBox;
       const prevDisplay = el.style.display;
@@ -764,7 +1193,6 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
           el.style.display = prevDisplay;
         }
       }
-      const baseTransform = elem.transform || el.getAttribute("transform") || "";
       activeRigBindings.push({
         el,
         id: elem.id || el.id || "",
@@ -827,11 +1255,345 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
     }
     const domAccs = svg.querySelectorAll(".svgtuber-accessory");
     domAccs.forEach((accGroup) => scanAndBindAccessoryDirectives(accGroup));
+    sphericalEyeL = bindSphericalEyeRig(svg, "left", boundEyeOpenL, boundEyeClosedL);
+    sphericalEyeR = bindSphericalEyeRig(svg, "right", boundEyeOpenR, boundEyeClosedR);
     classifyRigBindings25D(svg, activeRigBindings, computeTargetAnchorCenter(svg, svg));
     console.log(`[SVGTuber] Bound ${activeRigBindings.length} elements to rig directives.`);
     if (!animLoopStarted) {
       animLoopStarted = true;
       requestAnimationFrame(animateLoop);
+    }
+  }
+  function rememberAndRestoreOrigPathD(el) {
+    if (!el) return;
+    if (el.dataset.svgtuberOrigD === void 0) {
+      el.dataset.svgtuberOrigD = el.getAttribute("d") || "";
+    } else if (el.dataset.svgtuberOrigD) {
+      el.setAttribute("d", el.dataset.svgtuberOrigD);
+    }
+  }
+  function isDarkScreenFill(el) {
+    let raw = (el.getAttribute("fill") || "").trim().toLowerCase();
+    if (!raw || raw.startsWith("url(")) {
+      try {
+        raw = (getComputedStyle(el).fill || "").trim().toLowerCase();
+      } catch {
+        return false;
+      }
+    }
+    let r = 255, g = 255, b = 255;
+    const hex6 = raw.match(/^#([0-9a-f]{6})$/i);
+    const hex3 = raw.match(/^#([0-9a-f]{3})$/i);
+    const rgbMatch = raw.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+    if (hex6) {
+      r = parseInt(hex6[1].slice(0, 2), 16);
+      g = parseInt(hex6[1].slice(2, 4), 16);
+      b = parseInt(hex6[1].slice(4, 6), 16);
+    } else if (hex3) {
+      r = parseInt(hex3[1][0] + hex3[1][0], 16);
+      g = parseInt(hex3[1][1] + hex3[1][1], 16);
+      b = parseInt(hex3[1][2] + hex3[1][2], 16);
+    } else if (rgbMatch) {
+      r = parseInt(rgbMatch[1], 10);
+      g = parseInt(rgbMatch[2], 10);
+      b = parseInt(rgbMatch[3], 10);
+    } else {
+      return false;
+    }
+    const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+    return lum < 0.28;
+  }
+  function isMechanicalOrRobotEye(svg, openGroup, scleraEl, hasOrganicLid) {
+    const groupMeta = `${openGroup.id || ""} ${openGroup.getAttribute("inkscape:label") || ""} ${openGroup.getAttribute("data-name") || ""}`;
+    if (/eye_round|no_spherical|lens_eye|spherical\s*:\s*false/i.test(groupMeta)) {
+      return true;
+    }
+    if (hasOrganicLid) {
+      return false;
+    }
+    const titleText = `${svg.querySelector("title")?.textContent || ""} ${svg.getAttribute("sodipodi:docname") || ""}`;
+    if (/\b(robot|mech|cyber|droid)\b/i.test(titleText)) {
+      return true;
+    }
+    if (svg.querySelector(
+      '[id*="Visor" i], [id*="Faceplate" i], [id*="Chassis" i], [id*="Neck_Pistons" i], [id*="Chest_Core" i], [data-name*="Visor" i]'
+    )) {
+      return true;
+    }
+    return isDarkScreenFill(scleraEl);
+  }
+  function applySphericalEyeDom(eye, closure, squint) {
+    const sp = computeSphericalEyePaths(eye.metrics, closure, squint);
+    eye.clipPathPath.setAttribute("d", sp.apertureD);
+    if (eye.scleraPathEl) {
+      eye.scleraPathEl.setAttribute("d", sp.apertureD);
+    }
+    if (eye.lashEl) {
+      eye.lashEl.setAttribute("d", sp.lashCrescentD);
+    }
+    if (eye.lidStrokeEl) {
+      eye.lidStrokeEl.setAttribute("d", sp.lidStrokeD);
+    }
+    if (eye.autoLidStrokeEl) {
+      eye.autoLidStrokeEl.style.display = "inline";
+      eye.autoLidStrokeEl.setAttribute("d", sp.lidStrokeD);
+    }
+    if (eye.shadowEl) {
+      eye.shadowEl.setAttribute("d", sp.shadowD);
+    }
+    if (eye.creaseEl) {
+      eye.creaseEl.setAttribute("d", sp.creaseD);
+    }
+    if (eye.bottomLidEl) {
+      eye.bottomLidEl.setAttribute("d", sp.bottomLidD);
+    }
+    eye.lastAppliedClosure = closure;
+    eye.lastAppliedSquint = squint;
+  }
+  function bindSphericalEyeRig(svg, side, openGroup, closedGroup) {
+    if (!openGroup) return null;
+    openGroup.querySelectorAll(".svgtuber-auto-upper-lash, .svgtuber-spherical-sclera").forEach((n) => n.remove());
+    openGroup.querySelectorAll("[data-svgtuber-hidden-circle]").forEach((ch) => {
+      ch.style.display = "";
+      delete ch.dataset.svgtuberHiddenCircle;
+    });
+    const pupilGroup = openGroup.querySelector(
+      '[id*="Pupil" i], [id*="Iris" i], [inkscape\\:label*="Pupil" i], [data-name*="Pupil" i]'
+    );
+    if (!pupilGroup) return null;
+    let scleraEl = null;
+    let lashEl = null;
+    let lidStrokeEl = null;
+    let shadowEl = null;
+    let creaseEl = null;
+    let bottomLidEl = null;
+    const candidates = Array.from(openGroup.children).filter(
+      (ch) => ch !== pupilGroup && !ch.contains(pupilGroup)
+    );
+    const innerWrap = openGroup.querySelector(".svgtuber-pupil-clip-wrap");
+    if (innerWrap) {
+      Array.from(innerWrap.children).forEach((ch) => {
+        if (ch !== pupilGroup && !candidates.includes(ch)) {
+          candidates.push(ch);
+        }
+      });
+    }
+    for (const child of candidates) {
+      const tag = child.tagName.toLowerCase();
+      const idMeta = `${child.id || ""} ${child.getAttribute("inkscape:label") || ""} ${child.getAttribute("data-name") || ""}`;
+      if (tag === "path") {
+        const pathChild = child;
+        if (/eyelash_top|lash_top|upper_lash/i.test(idMeta)) {
+          lashEl = pathChild;
+          continue;
+        }
+        if (/eyelid_top|upper_lid/i.test(idMeta)) {
+          lidStrokeEl = pathChild;
+          continue;
+        }
+        if (/eye_shadow|sclera_shadow|lid_shadow/i.test(idMeta)) {
+          shadowEl = pathChild;
+          continue;
+        }
+        if (/lid_crease|eye_crease|double_lid/i.test(idMeta)) {
+          creaseEl = pathChild;
+          continue;
+        }
+        if (/eyelid_bottom|lower_lid|bottom_lid/i.test(idMeta)) {
+          bottomLidEl = pathChild;
+          continue;
+        }
+      }
+      if (!scleraEl && (tag === "path" || tag === "circle" || tag === "ellipse")) {
+        const fillAttr = (child.getAttribute("fill") || "").toLowerCase();
+        const computedFill = (() => {
+          try {
+            return (getComputedStyle(child).fill || "").toLowerCase();
+          } catch {
+            return "";
+          }
+        })();
+        if (fillAttr !== "none" && computedFill !== "none") {
+          scleraEl = child;
+        }
+      }
+    }
+    if (!scleraEl) return null;
+    const origScleraPath = scleraEl.tagName.toLowerCase() === "path" ? scleraEl : null;
+    rememberAndRestoreOrigPathD(origScleraPath);
+    rememberAndRestoreOrigPathD(lashEl);
+    rememberAndRestoreOrigPathD(lidStrokeEl);
+    rememberAndRestoreOrigPathD(shadowEl);
+    rememberAndRestoreOrigPathD(creaseEl);
+    rememberAndRestoreOrigPathD(bottomLidEl);
+    if (isMechanicalOrRobotEye(svg, openGroup, scleraEl, Boolean(lashEl || lidStrokeEl))) {
+      return null;
+    }
+    const prevDisp = openGroup.style.display;
+    const wasHidden = getComputedStyle(openGroup).display === "none" || prevDisp === "none";
+    if (wasHidden) openGroup.style.display = "inline";
+    let bx = 0, by = 0, bw = 0, bh = 0;
+    let wingOuter;
+    let wingInner;
+    let lashThickness;
+    try {
+      const sb = scleraEl.getBBox();
+      bx = sb.x;
+      by = sb.y;
+      bw = sb.width;
+      bh = sb.height;
+      if (lashEl) {
+        const lb = lashEl.getBBox();
+        if (lb.width > 0) {
+          wingOuter = side === "left" ? Math.max(0, bx - lb.x) : Math.max(0, lb.x + lb.width - (bx + bw));
+          wingInner = side === "left" ? Math.max(0, lb.x + lb.width - (bx + bw)) : Math.max(0, bx - lb.x);
+          lashThickness = Math.max(3.5, Math.min(bh * 0.22, bh * 0.155));
+        }
+      }
+    } catch {
+      if (wasHidden) openGroup.style.display = prevDisp;
+      return null;
+    }
+    if (wasHidden) openGroup.style.display = prevDisp;
+    if (bw < 12 || bh < 8) return null;
+    const svgNs = "http://www.w3.org/2000/svg";
+    let defs = svg.querySelector("defs");
+    if (!defs) {
+      defs = document.createElementNS(svgNs, "defs");
+      svg.insertBefore(defs, svg.firstChild);
+    }
+    const clipId = `svgtuber_eye_clip_${side}`;
+    defs.querySelector(`#${clipId}`)?.remove();
+    const clipEl = document.createElementNS(svgNs, "clipPath");
+    clipEl.setAttribute("id", clipId);
+    clipEl.setAttribute("clipPathUnits", "userSpaceOnUse");
+    const clipPathPath = document.createElementNS(svgNs, "path");
+    clipEl.appendChild(clipPathPath);
+    defs.appendChild(clipEl);
+    let scleraPathEl = origScleraPath;
+    if (!scleraPathEl) {
+      const synthPath = document.createElementNS(svgNs, "path");
+      synthPath.setAttribute("class", `svgtuber-spherical-sclera ${scleraEl.getAttribute("class") || ""}`.trim());
+      for (const attr of ["fill", "stroke", "stroke-width", "stroke-linejoin", "opacity"]) {
+        const val = scleraEl.getAttribute(attr);
+        if (val !== null) synthPath.setAttribute(attr, val);
+      }
+      if (!synthPath.hasAttribute("stroke-linejoin")) {
+        synthPath.setAttribute("stroke-linejoin", "round");
+      }
+      openGroup.insertBefore(synthPath, scleraEl);
+      scleraEl.dataset.svgtuberHiddenCircle = "1";
+      scleraEl.style.display = "none";
+      scleraPathEl = synthPath;
+    }
+    let clipWrap = openGroup.querySelector(".svgtuber-pupil-clip-wrap");
+    if (!clipWrap) {
+      clipWrap = document.createElementNS(svgNs, "g");
+      clipWrap.setAttribute("class", "svgtuber-pupil-clip-wrap");
+      openGroup.insertBefore(clipWrap, pupilGroup);
+      if (shadowEl) {
+        clipWrap.appendChild(shadowEl);
+      }
+      clipWrap.appendChild(pupilGroup);
+    }
+    clipWrap.setAttribute("clip-path", `url(#${clipId})`);
+    if (lidStrokeEl && lidStrokeEl.parentNode === openGroup) {
+      openGroup.appendChild(lidStrokeEl);
+    }
+    let autoLidStrokeEl = null;
+    if (!lashEl && !lidStrokeEl) {
+      let baseStroke = scleraEl.getAttribute("stroke") || "";
+      let baseStrokeW = parseFloat(scleraEl.getAttribute("stroke-width") || "");
+      if (!baseStroke || isNaN(baseStrokeW)) {
+        try {
+          const cs = getComputedStyle(scleraEl);
+          if (!baseStroke && cs.stroke && cs.stroke !== "none") baseStroke = cs.stroke;
+          if (isNaN(baseStrokeW) && cs.strokeWidth) baseStrokeW = parseFloat(cs.strokeWidth);
+        } catch {
+        }
+      }
+      autoLidStrokeEl = document.createElementNS(svgNs, "path");
+      autoLidStrokeEl.setAttribute("class", "svgtuber-auto-upper-lash");
+      autoLidStrokeEl.setAttribute("fill", "none");
+      autoLidStrokeEl.setAttribute("stroke", baseStroke || "#1e1b4b");
+      autoLidStrokeEl.setAttribute(
+        "stroke-width",
+        Math.max(2.6, (isNaN(baseStrokeW) ? 3 : baseStrokeW) * 1.18).toFixed(2)
+      );
+      autoLidStrokeEl.setAttribute("stroke-linecap", "round");
+      autoLidStrokeEl.style.display = "inline";
+      openGroup.appendChild(autoLidStrokeEl);
+    }
+    const metrics = {
+      side,
+      bx,
+      by,
+      bw,
+      bh,
+      hasFilledLash: Boolean(lashEl),
+      wingOuter,
+      wingInner,
+      lashThickness
+    };
+    const boundEye = {
+      metrics,
+      openGroup,
+      closedGroup,
+      clipPathPath,
+      scleraPathEl,
+      lashEl,
+      lidStrokeEl,
+      autoLidStrokeEl,
+      shadowEl,
+      creaseEl,
+      bottomLidEl,
+      curClosure: 0,
+      velClosure: 0,
+      curSquint: 0,
+      velSquint: 0,
+      lastAppliedClosure: -1,
+      lastAppliedSquint: -1
+    };
+    applySphericalEyeDom(boundEye, 0, 0);
+    return boundEye;
+  }
+  function stepAndApplySphericalEye(eye, rawBlink, thresh, squintVal, smileVal, eyeYVal, autoBlink, dt) {
+    let targetClosure = 0;
+    let targetSquint = 0;
+    if (!isFreezeMode) {
+      if (autoBlink) {
+        targetClosure = Math.max(0, Math.min(1, rawBlink));
+      } else {
+        const safeThresh = Math.max(0.22, thresh || 0.45);
+        const fullCloseRef = Math.min(0.82, Math.max(0.32, safeThresh * 1.12));
+        const normBlink = rawBlink <= 0.03 ? 0 : Math.min(1, (rawBlink - 0.03) / Math.max(0.18, fullCloseRef - 0.03));
+        const gazeFollow = eyeYVal > 0 ? eyeYVal * 0.14 : eyeYVal * 0.06;
+        const exprNarrow = squintVal * 0.22 + Math.max(0, smileVal - 0.2) * 0.1;
+        targetClosure = Math.max(0, Math.min(1, normBlink + gazeFollow + exprNarrow));
+        targetSquint = Math.max(
+          0,
+          Math.min(1, squintVal * 0.8 + Math.max(0, smileVal - 0.15) * 0.45)
+        );
+      }
+    }
+    const cStep = stepDampedSpring(eye.curClosure, eye.velClosure, targetClosure, 52, 1, dt);
+    const qStep = stepDampedSpring(eye.curSquint, eye.velSquint, targetSquint, 30, 1, dt);
+    eye.curClosure = Math.max(0, Math.min(1, cStep.position));
+    eye.velClosure = cStep.velocity;
+    eye.curSquint = Math.max(0, Math.min(1, qStep.position));
+    eye.velSquint = qStep.velocity;
+    if (eye.closedGroup && eye.curClosure >= 0.93) {
+      eye.openGroup.style.display = "none";
+      eye.closedGroup.style.display = "inline";
+      eye.lastAppliedClosure = -1;
+      return;
+    }
+    eye.openGroup.style.display = "inline";
+    if (eye.closedGroup) {
+      eye.closedGroup.style.display = "none";
+    }
+    if (Math.abs(eye.curClosure - eye.lastAppliedClosure) >= 4e-4 || Math.abs(eye.curSquint - eye.lastAppliedSquint) >= 4e-4) {
+      applySphericalEyeDom(eye, eye.curClosure, eye.curSquint);
     }
   }
   async function loadAvatar() {
@@ -934,7 +1696,8 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
         baseTransform,
         directives,
         isAccessoryBinding: true,
-        accId: accId || accNode.dataset.accessoryId
+        accId: accId || accNode.dataset.accessoryId,
+        _mirrorSign: computeTransformMirrorSign(baseTransform)
       });
     });
   }
@@ -1130,36 +1893,40 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
     blinkthreshold: 0.45,
     smilethreshold: 0.35
   };
+  const smoothedPoseState = createSmoothedPoseState();
+  let renderedParams = latestParams;
   function getParam(name, fallback = 0) {
     if (!name) return fallback;
     const clean = name.trim();
     const lower = clean.toLowerCase();
     const def = DEFAULT_PARAM_FALLBACKS[lower] !== void 0 ? DEFAULT_PARAM_FALLBACKS[lower] : fallback;
-    if (!latestParams) return def;
-    if (clean in latestParams) {
-      const val = latestParams[clean];
+    const src = renderedParams || latestParams;
+    if (!src) return def;
+    if (clean in src) {
+      const val = src[clean];
       if (typeof val === "number" || typeof val === "boolean") return val;
     }
-    for (const key of Object.keys(latestParams)) {
+    for (const key of Object.keys(src)) {
       if (key.toLowerCase() === lower) {
-        const val = latestParams[key];
+        const val = src[key];
         if (typeof val === "number" || typeof val === "boolean") return val;
       }
     }
-    if (latestParams.raw) {
-      if (clean in latestParams.raw) return latestParams.raw[clean];
-      for (const key of Object.keys(latestParams.raw)) {
-        if (key.toLowerCase() === lower) return latestParams.raw[key];
+    if (src.raw) {
+      if (clean in src.raw) return src.raw[clean];
+      for (const key of Object.keys(src.raw)) {
+        if (key.toLowerCase() === lower) return src.raw[key];
       }
     }
-    if ((lower === "browl" || lower === "browr") && typeof latestParams.browUp === "number") {
-      return latestParams.browUp;
+    if ((lower === "browl" || lower === "browr") && typeof src.browUp === "number") {
+      return src.browUp;
     }
-    if ((lower === "browinnerup" || lower === "browup") && (typeof latestParams.browL === "number" || typeof latestParams.browR === "number")) {
-      return Math.max(0, ((latestParams.browL || 0) + (latestParams.browR || 0)) / 2);
+    if ((lower === "browinnerup" || lower === "browup") && (typeof src.browL === "number" || typeof src.browR === "number")) {
+      return Math.max(0, ((src.browL || 0) + (src.browR || 0)) / 2);
     }
     return def;
   }
+  let hasPrevPose = false;
   let prevHeadYaw = 0;
   let prevHeadPitch = 0;
   let prevHeadRoll = 0;
@@ -1181,7 +1948,11 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
       }
     }
     if (!latestParams || activeRigBindings.length === 0) return;
-    const p = latestParams;
+    const dt = lastTransformTime ? Math.min(0.05, Math.max(1e-3, (now - lastTransformTime) / 1e3)) : 1 / 60;
+    lastTransformTime = now;
+    const poseSmoothMult = typeof latestParams.poseSmoothing === "number" && !isNaN(latestParams.poseSmoothing) && latestParams.poseSmoothing > 0 ? latestParams.poseSmoothing : 1;
+    const p = isFreezeMode ? latestParams : stepSmoothedPose(smoothedPoseState, latestParams, dt, poseSmoothMult);
+    renderedParams = p;
     let headYaw = p.headYaw || 0;
     let headPitch = p.headPitch || 0;
     const headRoll = p.headRoll || 0;
@@ -1198,16 +1969,21 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
       headYaw = Math.sin(elapsed * Math.PI * 1.45) * 24 * remRatio;
       headPitch = -Math.sin(elapsed * Math.PI * 1.15) * 10 * remRatio;
     }
-    const dt = lastTransformTime ? Math.min(0.05, Math.max(1e-3, (now - lastTransformTime) / 1e3)) : 1 / 60;
-    lastTransformTime = now;
-    const deltaYaw = headYaw - prevHeadYaw;
-    const deltaPitch = headPitch - prevHeadPitch;
-    const deltaRoll = headRoll - prevHeadRoll;
-    const deltaVol = Math.max(0, audioVol - prevAudioVol);
+    const rawDeltaYaw = hasPrevPose ? headYaw - prevHeadYaw : 0;
+    const rawDeltaPitch = hasPrevPose ? headPitch - prevHeadPitch : 0;
+    const rawDeltaRoll = hasPrevPose ? headRoll - prevHeadRoll : 0;
+    const maxStepDeg = 220 * dt;
+    const deltaYaw = Math.max(-maxStepDeg, Math.min(maxStepDeg, rawDeltaYaw));
+    const deltaPitch = Math.max(-maxStepDeg, Math.min(maxStepDeg, rawDeltaPitch));
+    const deltaRoll = Math.max(-maxStepDeg, Math.min(maxStepDeg, rawDeltaRoll));
+    const deltaVol = hasPrevPose ? Math.min(0.35, Math.max(0, audioVol - prevAudioVol)) : 0;
+    hasPrevPose = true;
     prevHeadYaw = headYaw;
     prevHeadPitch = headPitch;
     prevHeadRoll = headRoll;
     prevAudioVol = audioVol;
+    const arcYaw = softArcDeg(headYaw, 38);
+    const arcPitch = softArcDeg(headPitch, 32);
     let globalPhysicsMult = 1;
     if (isFreezeMode || p.physicsEnabled === false) {
       globalPhysicsMult = 0;
@@ -1221,6 +1997,12 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
       let tx = 0, ty = 0, rot = 0, sx = 1, sy = 1, skewX = 0, skewY = 0;
       let bDistFactor;
       let physicsDirective = null;
+      let hasSwayOnElement = false;
+      if (b._isBodyRoot && !isFreezeMode) {
+        tx += arcYaw * 0.16;
+        ty += arcPitch * 0.08;
+        rot += headRoll * 0.14;
+      }
       for (let j = 0; j < b.directives.length; j++) {
         const d = b.directives[j];
         const type = (d.type || d.Type || d.name || "").toLowerCase().trim();
@@ -1240,9 +2022,15 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
             const yawF = parseFloat(params.yaw || "0");
             const pitchF = parseFloat(params.pitch || "0");
             const rollF = parseFloat(params.roll || "0");
-            rot += headRoll * (rollF / 10);
-            tx += headYaw * (yawF / 15);
-            ty += headPitch * (pitchF / 15);
+            const rotAdd = headRoll * (rollF / 10);
+            rot += rotAdd;
+            tx += arcYaw * (yawF / 15);
+            ty += arcPitch * (pitchF / 15);
+            if (b._isHeadRoot && b._neckLever && b._neckLever > 0 && Math.abs(rotAdd) > 0.01) {
+              const neckArc = computeNeckRollArc(rotAdd, b._neckLever);
+              tx += neckArc.dx;
+              ty += neckArc.dy;
+            }
             const fore = params.foreshorten || params.turnscale ? parseFloat(params.foreshorten || params.turnscale) : void 0;
             const persp = params.persp ? parseFloat(params.persp) : void 0;
             const kx = params.skewx ? parseFloat(params.skewx) : void 0;
@@ -1254,6 +2042,7 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
                 sideOffset: b._sideOffset || 0,
                 partRole: b._partRole,
                 isHeadRoot: Boolean(b._isHeadRoot),
+                bilateralWide: Boolean(b._bilateralWide),
                 amount: 0,
                 foreshorten: fore,
                 persp,
@@ -1270,10 +2059,11 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
           case "dist":
           case "distance":
           case "parallax": {
-            const factor = parseFloat(params.factor || "0");
+            const rawFactor = parseFloat(params.factor || "0");
+            const factor = b._isBackOfHead && rawFactor > 0 ? -rawFactor : rawFactor;
             bDistFactor = factor;
-            tx += headYaw * factor * 2.2 * globalPerspAmount;
-            ty += headPitch * factor * 1.6 * globalPerspAmount;
+            tx += arcYaw * factor * 2.2;
+            ty += arcPitch * factor * 1.6;
             const fore = params.foreshorten || params.turnscale ? parseFloat(params.foreshorten || params.turnscale) : void 0;
             const persp = params.persp ? parseFloat(params.persp) : void 0;
             const kx = params.skewx ? parseFloat(params.skewx) : void 0;
@@ -1422,7 +2212,10 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
           }
           case "bounce": {
             const bounceMult = parseFloat(p.bounceAmount !== void 0 ? String(p.bounceAmount) : "1.0");
-            if (bounceMult <= 0) break;
+            if (bounceMult <= 0) {
+              d._bounceEnv = 0;
+              break;
+            }
             const height = parseFloat(params.height || params.y || "7");
             const squash = parseFloat(params.squash || "0.04");
             const minVol = parseFloat(params.minvolume || params.gate || "0.03");
@@ -1430,16 +2223,21 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
             const isSpeaking = Boolean(p.isSpeaking || vol > minVol);
             const isLaughing = Boolean(p.isLaughing);
             const isShouting = Boolean(p.isShouting);
-            if (isSpeaking && vol > 0.01 || isLaughing) {
-              const normVol = Math.min(1, Math.max(isLaughing ? 0.55 : 0.2, (vol - minVol) / (1 - minVol)));
+            const activeBounce = isSpeaking && vol > 0.01 || isLaughing;
+            d._bounceEnv = stepBounceEnvelope(d._bounceEnv || 0, activeBounce, dt);
+            if (activeBounce) {
+              d._bouncePeakVol = Math.min(1, Math.max(isLaughing ? 0.55 : 0.2, (vol - minVol) / Math.max(0.01, 1 - minVol)));
+            }
+            if (d._bounceEnv > 2e-3) {
+              const normVol = (d._bouncePeakVol ?? 0.25) * d._bounceEnv;
               const baseSpeed = parseFloat(params.speed || "16");
               const speed = isLaughing ? baseSpeed * 1.35 : baseSpeed;
               const hop = Math.abs(Math.sin(now * speed * 1e-3));
               const laughBoost = isLaughing ? 1.25 : 1;
               const bounceOffset = -hop * height * normVol * bounceMult * laughBoost;
               ty += bounceOffset;
-              if (isShouting) {
-                tx += Math.sin(now * 0.085) * 1.4 * bounceMult;
+              if (isShouting && activeBounce) {
+                tx += Math.sin(now * 0.085) * 1.4 * bounceMult * d._bounceEnv;
               }
               if (squash > 0) {
                 sy *= 1 + hop * squash * normVol * bounceMult * laughBoost;
@@ -1449,30 +2247,33 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
             break;
           }
           case "sway": {
+            hasSwayOnElement = true;
             if (globalPhysicsMult <= 0) break;
             const srcParam = (params.param || params.source || "headRoll").trim();
             const pVal = getParam(srcParam, 0);
             const range = parseFloat(params.range || params.deg || params.angle || "10") * globalPhysicsMult;
             const gravity = parseFloat(params.gravity !== void 0 ? params.gravity : "0.6");
-            const stiffness = parseFloat(params.stiffness || params.k || "0.15");
-            const damping = parseFloat(params.damping || params.c || "0.82");
+            const stiffness = parseFloat(params.stiffness || params.k || "0.18");
+            const damping = parseFloat(params.damping || params.c || "0.84");
             const wind = parseFloat(params.wind || "0");
             const mass = parseFloat(params.mass || params.inertia || "0.5");
             let targetAngle = 0;
             const rollFactor = parseFloat(params.roll !== void 0 ? params.roll : String(gravity));
-            const yawFactor = parseFloat(params.yaw !== void 0 ? params.yaw : "0.85");
+            const yawFactor = parseFloat(params.yaw !== void 0 ? params.yaw : "0.75");
             if (srcParam.toLowerCase() === "headroll" || srcParam.toLowerCase() === "auto" || srcParam.toLowerCase() === "head") {
-              targetAngle = -(headRoll / 15) * range * rollFactor;
-              targetAngle += headYaw / 25 * (range * 0.35) * yawFactor;
+              targetAngle = -(headRoll / 15) * range * rollFactor * 0.75;
+              targetAngle += arcYaw / 28 * (range * 0.3) * yawFactor;
             } else if (srcParam.toLowerCase() === "headyaw") {
-              targetAngle = pVal / 15 * range * yawFactor;
+              targetAngle = softArcDeg(pVal, 35) / 20 * range * yawFactor;
             } else {
               targetAngle = pVal * range;
             }
             if (wind > 0) {
               const phase = b.cx * 0.05 + b.cy * 0.02;
-              targetAngle += Math.sin(now * 25e-4 + phase) * wind * range;
+              targetAngle += Math.sin(now * 22e-4 + phase) * wind * range;
             }
+            const maxSwayDeg = Math.max(1.5, Math.abs(range) * 1.25);
+            targetAngle = softArcDeg(targetAngle, maxSwayDeg);
             if (d._angle === void 0) {
               d._angle = targetAngle;
               d._velocity = 0;
@@ -1480,13 +2281,15 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
             if (d._velocity === void 0) {
               d._velocity = 0;
             }
-            const stepRatio = dt * 60;
+            const { omega, zeta } = mapLegacySpringParams(stiffness, damping, mass);
             const rollSign = range < 0 ? -1 : 1;
-            const impulse = (-deltaYaw * (params.yaw !== void 0 ? parseFloat(params.yaw) : 1.2) * 2.2 - deltaRoll * (params.roll !== void 0 ? parseFloat(params.roll) : 0.8 * rollSign) * 1.8) * mass * globalPhysicsMult;
-            d._velocity += impulse * stepRatio;
-            const force = -stiffness * (d._angle - targetAngle);
-            d._velocity = (d._velocity + force * stepRatio) * Math.pow(damping, stepRatio);
-            d._angle += d._velocity * stepRatio;
+            const rangeScale = Math.min(2, Math.abs(range) / 10);
+            const impulseDegPerSec = (-deltaYaw * (params.yaw !== void 0 ? parseFloat(params.yaw) : 0.85) * 4.2 - deltaRoll * (params.roll !== void 0 ? parseFloat(params.roll) : 0.7 * rollSign) * 3.4) * rangeScale * Math.min(1.2, Math.max(0.25, mass * 1.6)) * Math.min(1.5, globalPhysicsMult);
+            const maxVel = maxSwayDeg * omega * 1.6;
+            const seededVel = Math.max(-maxVel, Math.min(maxVel, d._velocity + impulseDegPerSec));
+            const stepped = stepDampedSpring(d._angle, seededVel, targetAngle, omega, Math.max(0.78, zeta), dt);
+            d._angle = softArcDeg(stepped.position, maxSwayDeg);
+            d._velocity = Math.max(-maxVel, Math.min(maxVel, stepped.velocity));
             rot += d._angle;
             const swayX = parseFloat(params.swayx || "0");
             if (swayX !== 0) {
@@ -1529,21 +2332,19 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
             }
             const parentB = d._parentBinding;
             if (!parentB) break;
-            const factor = parseFloat(params.factor || params.mult || "0.85");
+            const factor = parseFloat(params.factor || params.mult || "0.75");
             const lag = Math.max(1, parseInt(params.lag || params.delay || "3", 10));
-            const stiffness = parseFloat(params.stiffness || params.k || "0.18");
-            const damping = parseFloat(params.damping || params.c || "0.80");
-            const whip = parseFloat(params.whip || "0.25") * globalPhysicsMult;
+            const stiffness = parseFloat(params.stiffness || params.k || "0.20");
+            const damping = parseFloat(params.damping || params.c || "0.84");
+            const whip = Math.min(0.6, Math.max(0, parseFloat(params.whip || "0.22"))) * Math.min(1.5, globalPhysicsMult);
             const history = parentB._rotHistory || [parentB._currentRot || 0];
             const histIdx = Math.max(0, history.length - 1 - lag);
             const delayedRot = history[histIdx] !== void 0 ? history[histIdx] : parentB._currentRot || 0;
             const currentParentRot = parentB._currentRot || 0;
-            const parentVel = currentParentRot - (history[history.length - 2] !== void 0 ? history[history.length - 2] : currentParentRot);
-            let targetAngle = delayedRot * factor * globalPhysicsMult;
-            if (params.range || params.max) {
-              const maxAngle = parseFloat(params.range || params.max || "60");
-              targetAngle = Math.max(-maxAngle, Math.min(maxAngle, targetAngle));
-            }
+            const prevParentRot = history[history.length - 2] !== void 0 ? history[history.length - 2] : currentParentRot;
+            const parentDeltaRot = Math.max(-maxStepDeg, Math.min(maxStepDeg, currentParentRot - prevParentRot));
+            const maxChainDeg = params.range || params.max ? Math.max(2, parseFloat(params.range || params.max || "20")) : 18;
+            const targetAngle = softArcDeg(delayedRot * factor * Math.min(1.4, globalPhysicsMult), maxChainDeg);
             if (d._chainAngle === void 0) {
               d._chainAngle = targetAngle;
               d._chainVel = 0;
@@ -1551,12 +2352,20 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
             if (d._chainVel === void 0) {
               d._chainVel = 0;
             }
-            const stepRatio = dt * 60;
-            const childWhipImpulse = (-parentVel * whip * 4 - deltaYaw * whip * 2.5) * stepRatio;
-            d._chainVel += childWhipImpulse;
-            const force = -stiffness * (d._chainAngle - targetAngle);
-            d._chainVel = (d._chainVel + force * stepRatio) * Math.pow(damping, stepRatio);
-            d._chainAngle += d._chainVel * stepRatio;
+            const { omega, zeta } = mapLegacySpringParams(stiffness, damping, 0.5);
+            const whipImpulseDegPerSec = (-parentDeltaRot * 2.2 - deltaYaw * 1.4) * whip;
+            const maxChainVel = maxChainDeg * omega * 1.5;
+            const seededChainVel = Math.max(-maxChainVel, Math.min(maxChainVel, d._chainVel + whipImpulseDegPerSec));
+            const steppedChain = stepDampedSpring(
+              d._chainAngle,
+              seededChainVel,
+              targetAngle,
+              omega,
+              Math.max(0.8, zeta),
+              dt
+            );
+            d._chainAngle = softArcDeg(steppedChain.position, maxChainDeg);
+            d._chainVel = Math.max(-maxChainVel, Math.min(maxChainVel, steppedChain.velocity));
             rot += d._chainAngle;
             const isDOMChild = parentB.el && parentB.el.contains(b.el);
             if (!isDOMChild) {
@@ -1580,6 +2389,7 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
           sideOffset: b._sideOffset || 0,
           partRole: b._partRole,
           isHeadRoot: Boolean(b._isHeadRoot),
+          bilateralWide: Boolean(b._bilateralWide),
           distFactor: bDistFactor,
           amount: globalPerspAmount
         });
@@ -1592,9 +2402,10 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
       }
       if (physicsDirective && globalPhysicsMult > 0) {
         const pParams = physicsDirective.params || physicsDirective.Params || {};
-        const k = parseFloat(pParams.stiffness || pParams.k || "0.16");
-        const damp = parseFloat(pParams.damping || pParams.c || "0.82");
-        const mass = parseFloat(pParams.mass || pParams.inertia || "0.5") * globalPhysicsMult;
+        const k = parseFloat(pParams.stiffness || pParams.k || "0.18");
+        const damp = parseFloat(pParams.damping || pParams.c || "0.84");
+        const rawMass = parseFloat(pParams.mass || pParams.inertia || "0.5");
+        const effMult = Math.min(1.5, globalPhysicsMult);
         const axis = (pParams.axis || "all").toLowerCase();
         if (!b._physicsState) {
           b._physicsState = {
@@ -1607,27 +2418,38 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
           };
         }
         const state = b._physicsState;
-        const stepRatio = dt * 60;
-        const inertiaX = -deltaYaw * mass * 0.9;
-        const inertiaY = -deltaPitch * mass * 0.8 - deltaVol * mass * 6;
-        const inertiaRot = -deltaRoll * mass * 0.6;
+        const { omega, zeta } = mapLegacySpringParams(k, damp, rawMass);
+        const safeZeta = Math.max(0.82, zeta);
+        const swayCoexistScale = hasSwayOnElement ? 0.25 : 1;
+        const maxLagPx = hasSwayOnElement ? 3.5 : 10;
+        const maxLagDeg = 10;
+        const inertiaVx = -deltaYaw * rawMass * 2.6 * effMult * swayCoexistScale;
+        const inertiaVy = (-deltaPitch * rawMass * 2.2 - deltaVol * rawMass * 14) * effMult * swayCoexistScale;
+        const inertiaVRot = -deltaRoll * rawMass * 2 * effMult;
         if (axis === "all" || axis.includes("x")) {
-          const forceX = -k * (state.curTx - tx) + inertiaX;
-          state.vx = (state.vx + forceX * stepRatio) * Math.pow(damp, stepRatio);
-          state.curTx += state.vx * stepRatio;
+          const stepX = stepDampedSpring(state.curTx, state.vx + inertiaVx, tx, omega, safeZeta, dt);
+          const lagX = softArcDeg(stepX.position - tx, maxLagPx);
+          state.curTx = tx + lagX;
+          state.vx = stepX.velocity;
           tx = state.curTx;
         }
         if (axis === "all" || axis.includes("y")) {
-          const forceY = -k * (state.curTy - ty) + inertiaY;
-          state.vy = (state.vy + forceY * stepRatio) * Math.pow(damp, stepRatio);
-          state.curTy += state.vy * stepRatio;
+          const stepY = stepDampedSpring(state.curTy, state.vy + inertiaVy, ty, omega, safeZeta, dt);
+          const lagY = softArcDeg(stepY.position - ty, maxLagPx);
+          state.curTy = ty + lagY;
+          state.vy = stepY.velocity;
           ty = state.curTy;
         }
-        if (axis === "all" || axis.includes("rot") || axis.includes("angle") || axis.includes("roll")) {
-          const forceRot = -k * (state.curRot - rot) + inertiaRot;
-          state.vRot = (state.vRot + forceRot * stepRatio) * Math.pow(damp, stepRatio);
-          state.curRot += state.vRot * stepRatio;
+        const explicitRotAxis = axis.includes("rot") || axis.includes("angle") || axis.includes("roll");
+        if (!hasSwayOnElement && axis === "all" || explicitRotAxis) {
+          const stepR = stepDampedSpring(state.curRot, state.vRot + inertiaVRot, rot, omega, safeZeta, dt);
+          const lagR = softArcDeg(stepR.position - rot, maxLagDeg);
+          state.curRot = rot + lagR;
+          state.vRot = stepR.velocity;
           rot = state.curRot;
+        } else {
+          state.curRot = rot;
+          state.vRot = 0;
         }
       } else if (b._physicsState && globalPhysicsMult <= 0) {
         b._physicsState.curTx = tx;
@@ -1647,15 +2469,20 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
       if (b._rotHistory.length > 40) {
         b._rotHistory.shift();
       }
+      const mSign = b._mirrorSign || 1;
+      const emitTx = tx * mSign;
+      const emitRot = rot * mSign;
+      const emitSkewX = skewX * mSign;
+      const emitSkewY = skewY * mSign;
       const animParts = [];
-      if (tx !== 0 || ty !== 0) {
-        animParts.push(`translate(${tx.toFixed(2)}, ${ty.toFixed(2)})`);
+      if (emitTx !== 0 || ty !== 0) {
+        animParts.push(`translate(${emitTx.toFixed(2)}, ${ty.toFixed(2)})`);
       }
-      if (rot !== 0) {
-        animParts.push(`rotate(${rot.toFixed(2)}, ${b.cx.toFixed(2)}, ${b.cy.toFixed(2)})`);
+      if (emitRot !== 0) {
+        animParts.push(`rotate(${emitRot.toFixed(2)}, ${b.cx.toFixed(2)}, ${b.cy.toFixed(2)})`);
       }
       const scaleCy = b._scaleCy !== void 0 ? b._scaleCy : b.cy;
-      const pivotScaleSkew = formatPivotScaleSkewTransform(sx, sy, skewX, skewY, b.cx, scaleCy);
+      const pivotScaleSkew = formatPivotScaleSkewTransform(sx, sy, emitSkewX, emitSkewY, b.cx, scaleCy);
       if (pivotScaleSkew) {
         animParts.push(pivotScaleSkew);
       }
@@ -1696,15 +2523,24 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
       const showNeutral = Boolean(mResult.showNeutral && !showFrown);
       if (boundMouthNeutral) {
         boundMouthNeutral.style.display = showNeutral ? "inline" : "none";
+        const neutralRigBound = activeRigBindings.some((rb) => rb.el === boundMouthNeutral);
+        const curNeutralTransform = neutralRigBound ? boundMouthNeutral.getAttribute("transform") || boundMouthNeutralBaseTransform : boundMouthNeutralBaseTransform;
         if (showNeutral && (puckerVal > 0.06 || Math.abs(jawXVal) > 0.04 || frownVal > 0.15)) {
           const sxN = 1 - puckerVal * 0.45;
           const syN = 1 + puckerVal * 0.4;
           const jx = jawXVal * 7;
           const fy = frownVal * 2.5;
+          const neutralPose = `translate(${jx.toFixed(2)}, ${fy.toFixed(2)}) translate(${boundFrownCx.toFixed(2)}, ${boundFrownCy.toFixed(2)}) scale(${sxN.toFixed(3)}, ${syN.toFixed(3)}) translate(${(-boundFrownCx).toFixed(2)}, ${(-boundFrownCy).toFixed(2)})`;
           boundMouthNeutral.setAttribute(
             "transform",
-            `translate(${jx.toFixed(2)}, ${fy.toFixed(2)}) translate(${boundFrownCx.toFixed(2)}, ${boundFrownCy.toFixed(2)}) scale(${sxN.toFixed(3)}, ${syN.toFixed(3)}) translate(${(-boundFrownCx).toFixed(2)}, ${(-boundFrownCy).toFixed(2)})`
+            curNeutralTransform ? `${curNeutralTransform.trim()} ${neutralPose}` : neutralPose
           );
+        } else if (!neutralRigBound) {
+          if (boundMouthNeutralBaseTransform) {
+            boundMouthNeutral.setAttribute("transform", boundMouthNeutralBaseTransform);
+          } else if (boundMouthNeutral.hasAttribute("transform")) {
+            boundMouthNeutral.removeAttribute("transform");
+          }
         }
       }
       if (boundMouthSmile) boundMouthSmile.style.display = mResult.showSmile ? "inline" : "none";
@@ -1718,6 +2554,7 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
       if (boundMouthOpen) {
         const showGenericOpen = Boolean(mResult.showOpen && !explicitVisemeEl);
         boundMouthOpen.style.display = showGenericOpen ? "inline" : "none";
+        const openRigBound = activeRigBindings.some((rb) => rb.el === boundMouthOpen);
         if (showGenericOpen) {
           const vA = Math.max(0, Math.min(1, parseFloat(String(p.visemeA || 0))));
           const vI = Math.max(0, Math.min(1, parseFloat(String(p.visemeI || 0))));
@@ -1742,11 +2579,17 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
             );
             const jx = jawXVal * 7;
             const vowelTransform = `translate(${jx.toFixed(2)}, 0) translate(${boundOpenCx.toFixed(2)}, ${boundOpenCy.toFixed(2)}) scale(${sxOpen.toFixed(3)}, ${syOpen.toFixed(3)}) translate(${(-boundOpenCx).toFixed(2)}, ${(-boundOpenCy).toFixed(2)})`;
-            const curOpenTransform = boundMouthOpen.getAttribute("transform") || boundMouthOpenBaseTransform;
+            const curOpenTransform = openRigBound ? boundMouthOpen.getAttribute("transform") || boundMouthOpenBaseTransform : boundMouthOpenBaseTransform;
             boundMouthOpen.setAttribute(
               "transform",
               curOpenTransform ? `${curOpenTransform.trim()} ${vowelTransform}` : vowelTransform
             );
+          } else if (!openRigBound) {
+            if (boundMouthOpenBaseTransform) {
+              boundMouthOpen.setAttribute("transform", boundMouthOpenBaseTransform);
+            } else if (boundMouthOpen.hasAttribute("transform")) {
+              boundMouthOpen.removeAttribute("transform");
+            }
           }
         }
       }
@@ -1776,11 +2619,52 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
         }
       }
     }
-    if (boundEyeClosedL && boundEyeClosedL.style.display !== "none") {
-      if (boundEyeOpenL) boundEyeOpenL.style.display = "none";
-    }
-    if (boundEyeClosedR && boundEyeClosedR.style.display !== "none") {
-      if (boundEyeOpenR) boundEyeOpenR.style.display = "none";
+    if (sphericalEyeL || sphericalEyeR) {
+      const blinkValL = Math.max(0, Math.min(1, parseFloat(String(p.blinkL || 0))));
+      const blinkValR = Math.max(0, Math.min(1, parseFloat(String(p.blinkR || 0))));
+      const threshBase = parseFloat(String(p.blinkThreshold || 0.45));
+      const threshL = parseFloat(String(p.blinkThresholdL || threshBase));
+      const threshR = parseFloat(String(p.blinkThresholdR || threshBase));
+      const squintL = Math.max(0, Math.min(1, parseFloat(String(p.eyeSquintL ?? p.eyeSquint ?? 0))));
+      const squintR = Math.max(0, Math.min(1, parseFloat(String(p.eyeSquintR ?? p.eyeSquint ?? 0))));
+      const smileVal = Math.max(0, Math.min(1, parseFloat(String(p.smile || 0))));
+      const eyeYVal = Math.max(-1, Math.min(1, parseFloat(String(p.eyeY || 0))));
+      const autoBlinkActive = Boolean(p.autoBlink);
+      if (sphericalEyeL) {
+        stepAndApplySphericalEye(
+          sphericalEyeL,
+          blinkValL,
+          threshL,
+          squintL,
+          smileVal,
+          eyeYVal,
+          autoBlinkActive,
+          dt
+        );
+      } else if (boundEyeClosedL && boundEyeClosedL.style.display !== "none" && boundEyeOpenL) {
+        boundEyeOpenL.style.display = "none";
+      }
+      if (sphericalEyeR) {
+        stepAndApplySphericalEye(
+          sphericalEyeR,
+          blinkValR,
+          threshR,
+          squintR,
+          smileVal,
+          eyeYVal,
+          autoBlinkActive,
+          dt
+        );
+      } else if (boundEyeClosedR && boundEyeClosedR.style.display !== "none" && boundEyeOpenR) {
+        boundEyeOpenR.style.display = "none";
+      }
+    } else {
+      if (boundEyeClosedL && boundEyeClosedL.style.display !== "none") {
+        if (boundEyeOpenL) boundEyeOpenL.style.display = "none";
+      }
+      if (boundEyeClosedR && boundEyeClosedR.style.display !== "none") {
+        if (boundEyeOpenR) boundEyeOpenR.style.display = "none";
+      }
     }
     if (boundEyesClosed && boundEyesClosed.style.display !== "none" && !boundEyeClosedL && !boundEyeClosedR) {
       if (boundEyesOpen) boundEyesOpen.style.display = "none";

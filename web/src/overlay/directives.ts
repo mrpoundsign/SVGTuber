@@ -148,6 +148,8 @@ export interface DirectiveItem {
   _chainAngle?: number;
   _chainVel?: number;
   _parentBinding?: any;
+  _bounceEnv?: number;
+  _bouncePeakVol?: number;
 }
 
 export function parseDirectiveString(str: string): DirectiveItem[] {

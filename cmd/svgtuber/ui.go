@@ -22,6 +22,7 @@ import (
 
 	"github.com/mrpoundsign/SVGTuber/assets"
 	"github.com/mrpoundsign/SVGTuber/internal/config"
+	"github.com/mrpoundsign/SVGTuber/internal/defaults"
 	"github.com/mrpoundsign/SVGTuber/internal/server"
 	"github.com/mrpoundsign/SVGTuber/internal/streamdeck"
 )
@@ -191,7 +192,7 @@ func runAppUI(srv *server.Server, cfgMgr *config.Manager, logSink *AppLogSink, s
 	)
 
 	// Avatar & Workspace Folder Section
-	avatarFileLabel := widget.NewLabel("Active Avatar: " + srv.CurrentAvatar())
+	avatarFileLabel := widget.NewLabel("Active Avatar: " + defaults.FormatDisplayLabel(srv.CurrentAvatar()))
 	avatarFileLabel.Truncation = fyne.TextTruncateEllipsis
 
 	avatarDirLabel := widget.NewLabelWithStyle(
@@ -504,7 +505,7 @@ func runAppUI(srv *server.Server, cfgMgr *config.Manager, logSink *AppLogSink, s
 					lastOverlays = curOverlays
 					lastLogCount = curLogs
 					fyne.Do(func() {
-						avatarFileLabel.SetText("Active Avatar: " + curA)
+						avatarFileLabel.SetText("Active Avatar: " + defaults.FormatDisplayLabel(curA))
 						applyStreamerUI(curS)
 					})
 				}

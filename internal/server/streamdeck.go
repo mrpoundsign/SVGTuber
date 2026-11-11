@@ -268,14 +268,38 @@ func (s *Server) handleWSControlCommand(ctrlType string, data []byte) bool {
 		if s.engine != nil {
 			s.engine.Calibrate()
 		}
-		s.broadcastTracker(map[string]any{"type": "calibrated"})
+		if s.configMgr != nil {
+			updatedSettings := s.configMgr.Get()
+			s.broadcastTracker(map[string]any{
+				"type":     "calibrated",
+				"settings": updatedSettings,
+			})
+			s.hub.BroadcastJSON(map[string]any{
+				"type":     "settings_update",
+				"settings": updatedSettings,
+			})
+		} else {
+			s.broadcastTracker(map[string]any{"type": "calibrated"})
+		}
 		return true
 
 	case "reset_calibration":
 		if s.engine != nil {
 			s.engine.ResetCalibration()
 		}
-		s.broadcastTracker(map[string]any{"type": "calibration_reset"})
+		if s.configMgr != nil {
+			updatedSettings := s.configMgr.Get()
+			s.broadcastTracker(map[string]any{
+				"type":     "calibration_reset",
+				"settings": updatedSettings,
+			})
+			s.hub.BroadcastJSON(map[string]any{
+				"type":     "settings_update",
+				"settings": updatedSettings,
+			})
+		} else {
+			s.broadcastTracker(map[string]any{"type": "calibration_reset"})
+		}
 		return true
 
 	case "expression_toggle":

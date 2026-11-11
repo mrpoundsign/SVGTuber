@@ -18,6 +18,7 @@ import (
 
 	"github.com/mrpoundsign/appinstaller/pkg/updater"
 	"github.com/mrpoundsign/SVGTuber/internal/config"
+	"github.com/mrpoundsign/SVGTuber/internal/defaults"
 	"github.com/mrpoundsign/SVGTuber/internal/mcp"
 	"github.com/mrpoundsign/SVGTuber/internal/server"
 	"github.com/mrpoundsign/SVGTuber/internal/tracking"
@@ -113,21 +114,41 @@ func main() {
 	// 4. Fallback to Documents\SVGTuber\avatar.svg, installed avatar.svg, or testdata/test_avatar.svg
 	var avatarPath string
 	if *avatarFlag != "" {
-		absPath, err := filepath.Abs(*avatarFlag)
-		if err != nil {
-			absPath = *avatarFlag
+		rawFlag := strings.TrimSpace(*avatarFlag)
+		if lower := strings.ToLower(rawFlag); strings.HasSuffix(lower, " (default)") {
+			rawFlag = defaults.BuiltinKey(strings.TrimSpace(rawFlag[:len(rawFlag)-len(" (default)")]))
 		}
-		if _, err := os.Stat(absPath); os.IsNotExist(err) {
-			_ = logSink.Close()
-			log.Fatalf("Specified avatar SVG file does not exist: %s", *avatarFlag)
+		if builtinName, ok := defaults.ParseBuiltinKey(rawFlag); ok {
+			if _, err := defaults.ReadAvatar(builtinName); err != nil {
+				_ = logSink.Close()
+				log.Fatalf("Unknown built-in default avatar: %s", *avatarFlag)
+			}
+			wsDir := defaults.DefaultWorkspaceDir()
+			if cfgMgr != nil && cfgMgr.GetAvatarDir() != "" {
+				wsDir = cfgMgr.GetAvatarDir()
+			}
+			_ = os.MkdirAll(filepath.Join(wsDir, "accessories"), 0o755)
+			avatarPath = filepath.Join(wsDir, defaults.BuiltinKey(builtinName))
+		} else {
+			absPath, err := filepath.Abs(rawFlag)
+			if err != nil {
+				absPath = rawFlag
+			}
+			if _, err := os.Stat(absPath); os.IsNotExist(err) {
+				_ = logSink.Close()
+				log.Fatalf("Specified avatar SVG file does not exist: %s", *avatarFlag)
+			}
+			avatarPath = absPath
 		}
-		avatarPath = absPath
 		if cfgMgr != nil {
-			if err := cfgMgr.SetAvatarLocation(absPath); err != nil {
+			if err := cfgMgr.SetAvatarLocation(avatarPath); err != nil {
 				log.Printf("[Warning] Failed to save avatar path to config: %v", err)
 			}
 		}
 	} else {
+		defaultWS := defaults.DefaultWorkspaceDir()
+		_ = os.MkdirAll(filepath.Join(defaultWS, "accessories"), 0o755)
+
 		cwdAvatar := "avatar.svg"
 		if _, err := os.Stat(cwdAvatar); err == nil {
 			abs, err := filepath.Abs(cwdAvatar)
@@ -143,7 +164,18 @@ func main() {
 			}
 		} else if cfgMgr != nil && cfgMgr.GetActiveAvatarPath() != "" {
 			saved := cfgMgr.GetActiveAvatarPath()
-			if _, err := os.Stat(saved); err == nil {
+			if builtinName, ok := defaults.ParseBuiltinKey(saved); ok {
+				if _, embErr := defaults.ReadAvatar(builtinName); embErr == nil {
+					wsDir := cfgMgr.GetAvatarDir()
+					if wsDir == "" {
+						wsDir = defaultWS
+					}
+					avatarPath = filepath.Join(wsDir, defaults.BuiltinKey(builtinName))
+					if !isStreamerMode() {
+						log.Printf("[Config] Using saved built-in default avatar: %s", defaults.FormatDisplayLabel(avatarPath))
+					}
+				}
+			} else if _, err := os.Stat(saved); err == nil {
 				avatarPath = saved
 				if !isStreamerMode() {
 					log.Printf("[Config] Using avatar from saved config: %s", saved)
@@ -154,22 +186,27 @@ func main() {
 		}
 
 		if avatarPath == "" {
-			for _, candidate := range defaultAvatarCandidates() {
-				if _, err := os.Stat(candidate); err == nil {
-					if abs, err := filepath.Abs(candidate); err == nil {
-						avatarPath = abs
-					} else {
-						avatarPath = candidate
-					}
-					if !isStreamerMode() {
-						log.Printf("[Config] No avatar specified or found; using sample avatar: %s", avatarPath)
-					}
-					break
+			userDocsAvatar := filepath.Join(defaultWS, defaults.DefaultAvatarName)
+			if _, err := os.Stat(userDocsAvatar); err == nil {
+				if abs, err := filepath.Abs(userDocsAvatar); err == nil {
+					avatarPath = abs
+				} else {
+					avatarPath = userDocsAvatar
 				}
-			}
-			if avatarPath == "" {
-				_ = logSink.Close()
-				log.Fatalf("No avatar SVG found! Place an 'avatar.svg' in the current directory or specify with -avatar <path>.")
+				if cfgMgr != nil {
+					_ = cfgMgr.SetAvatarLocation(avatarPath)
+				}
+				if !isStreamerMode() {
+					log.Printf("[Config] Found user avatar in workspace: %s", avatarPath)
+				}
+			} else if builtinPath, err := ensureDefaultAvatarWorkspace(defaultWS); err == nil {
+				avatarPath = builtinPath
+				if cfgMgr != nil {
+					_ = cfgMgr.SetAvatarLocation(avatarPath)
+				}
+				if !isStreamerMode() {
+					log.Printf("[Config] Using embedded default avatar: %s (workspace: %s)", defaults.FormatDisplayLabel(avatarPath), defaultWS)
+				}
 			}
 		}
 	}
@@ -213,15 +250,20 @@ func formatBannerBannerLines(ver, avatarPath, avatarDir, studioURL, overlayURL, 
 		"====================================================",
 	}
 	if streamerMode {
+		baseName := filepath.Base(strings.ReplaceAll(avatarPath, `\`, "/"))
 		lines = append(lines,
 			"  [STREAMER MODE: ON — URLs & Local Paths Hidden]",
-			"  Avatar:      "+filepath.Base(strings.ReplaceAll(avatarPath, `\`, "/")),
+			"  Avatar:      "+defaults.FormatDisplayLabel(baseName),
 			"  Studio:      [Hidden in Streamer Mode]",
 			"  OBS Overlay: [Hidden in Streamer Mode]",
 		)
 	} else {
+		displayAvatar := avatarPath
+		if _, ok := defaults.ParseBuiltinKey(avatarPath); ok {
+			displayAvatar = defaults.FormatDisplayLabel(avatarPath)
+		}
 		lines = append(lines,
-			"  Avatar:      "+avatarPath,
+			"  Avatar:      "+displayAvatar,
 			"  Avatar Dir:  "+avatarDir,
 			"  Studio:      "+studioURL,
 			"  OBS Overlay: "+overlayURL,
@@ -346,6 +388,17 @@ func openBrowser(url string) {
 		}
 	}
 	_ = cmd.Start()
+}
+
+func ensureDefaultAvatarWorkspace(wsDir string) (string, error) {
+	if err := os.MkdirAll(filepath.Join(wsDir, "accessories"), 0o755); err != nil {
+		return "", err
+	}
+	target := filepath.Join(wsDir, defaults.BuiltinKey(defaults.DefaultAvatarName))
+	if abs, err := filepath.Abs(target); err == nil {
+		return abs, nil
+	}
+	return target, nil
 }
 
 func defaultAvatarCandidates() []string {

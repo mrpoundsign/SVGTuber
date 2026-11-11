@@ -4,8 +4,14 @@ import {
   resolvePivot,
   computeMouthExclusivity,
   computeEyeExclusivity,
+  findAnchorTarget,
   compute25DPerspective,
   formatPivotScaleSkewTransform,
+  softArcDeg,
+  computeNeckRollArc,
+  computeTransformMirrorSign,
+  computeSphericalEyePaths,
+  type RigBinding,
 } from "./rig.ts";
 
 describe("Rig System & Directives Logic", () => {
@@ -158,7 +164,8 @@ describe("Rig System & Directives Logic", () => {
     assert.ok(snoutTurn.sx < 1.0 && snoutTurn.sx > 0.90, `expected snoutTurn.sx foreshortened, got ${snoutTurn.sx}`);
     assert.ok(snoutTurn.extraTy < 0, `expected slight upward jaw-curve lift on pure yaw, got ${snoutTurn.extraTy}`);
 
-    // Turning right (+25 deg): right-on-screen eye (sideOffset = +0.6) compresses more than left-on-screen (sideOffset = -0.6)
+    // Turning right (+25 deg, pitch = 0): right-on-screen eye compresses more than left-on-screen,
+    // and stays strictly horizontally level (zero upward float!)
     const farEye = compute25DPerspective({
       headYaw: 25,
       headPitch: 0,
@@ -176,7 +183,27 @@ describe("Rig System & Directives Logic", () => {
     assert.ok(farEye.sx < 0.94, `expected farEye.sx < 0.94, got ${farEye.sx}`);
     assert.ok(nearEye.sx > farEye.sx, `expected nearEye.sx (${nearEye.sx}) > farEye.sx (${farEye.sx})`);
     assert.ok(farEye.extraTx > 0, `expected facial feature to wrap right with yaw, got ${farEye.extraTx}`);
+    assert.equal(farEye.extraTy, 0, `expected zero upward eye drift on pure horizontal yaw, got ${farEye.extraTy}`);
     assert.equal(farEye.skewY, 0, `expected zero vertical seesaw skewY on pure horizontal yaw, got ${farEye.skewY}`);
+    assert.ok(snoutTurn.extraTy > -0.5, `expected snout jaw curve to stay subtle (<0.5px), got ${snoutTurn.extraTy}`);
+  });
+
+  test("softArcDeg, computeNeckRollArc, and computeTransformMirrorSign handle spherical saturation, neck roll, and mirrored groups", () => {
+    // Near zero, softArcDeg is nearly 1:1; at extreme angles, smoothly saturates below maxArcDeg
+    assert.ok(Math.abs(softArcDeg(10, 38) - 10) < 0.3);
+    assert.ok(softArcDeg(60, 38) < 38 && softArcDeg(60, 38) > 30);
+
+    // Tilting head right (+15 deg) with a neck lever arcs rightward (+dx) and slightly downward (+dy)
+    const neckArc = computeNeckRollArc(15, 40);
+    assert.ok(neckArc.dx > 9 && neckArc.dx < 12, `expected rightward neck arc dx, got ${neckArc.dx}`);
+    assert.ok(neckArc.dy > 0, `expected slight downward neck arc dy, got ${neckArc.dy}`);
+
+    // Inkscape horizontal flip matrix(-1,0,0,1,tx,0) and scale(-1,1) yield mirrorSign = -1
+    assert.equal(computeTransformMirrorSign("matrix(-1,0,0,1,270.07634,0)"), -1);
+    assert.equal(computeTransformMirrorSign("scale(-1, 1)"), -1);
+    assert.equal(computeTransformMirrorSign("scale(-1, -1)"), 1);
+    assert.equal(computeTransformMirrorSign("translate(242)"), 1);
+    assert.equal(computeTransformMirrorSign(""), 1);
   });
 
   test("formatPivotScaleSkewTransform wraps skew and scale in a single pivot block", () => {
@@ -184,6 +211,92 @@ describe("Rig System & Directives Logic", () => {
     assert.equal(
       formatPivotScaleSkewTransform(0.92, 1.0, 4.5, -2.0, 130, 110),
       "translate(130.00, 110.00) skewX(4.50) skewY(-2.00) scale(0.9200, 1.0000) translate(-130.00, -110.00)"
+    );
+  });
+
+  test("findAnchorTarget ignores `headRoll` parameter text inside directives and finds actual Head_Group", () => {
+    const fakeSvg = { querySelector: () => null } as any;
+    const chestCordEl = { id: "Drawstring_Left_1" } as any;
+    const headGroupEl = { id: "Head_Group" } as any;
+    const bindings: RigBinding[] = [
+      {
+        el: chestCordEl,
+        id: "Drawstring_Left_1",
+        label: "Drawstring_Left_1 [Sway {param: headRoll; range: 7.5}]",
+        cx: 350,
+        cy: 600,
+        baseTransform: "",
+        directives: [],
+      },
+      {
+        el: headGroupEl,
+        id: "Head_Group",
+        label: "Head_Group [Follow {yaw: 16; pitch: 12; roll: 8}]",
+        cx: 400,
+        cy: 310,
+        baseTransform: "",
+        directives: [],
+      },
+    ];
+    assert.equal(findAnchorTarget(fakeSvg, "layer_head", bindings), headGroupEl);
+  });
+
+  test("computeSphericalEyePaths wraps upper lash around spherical eyeball during partial closure", () => {
+    const metrics = {
+      side: "left" as const,
+      bx: 302,
+      by: 289,
+      bw: 64,
+      bh: 42,
+      hasFilledLash: true,
+      wingOuter: 3,
+      wingInner: 1,
+      lashThickness: 6.5,
+    };
+
+    // Wide open: lash bottom arches upward (above eye corner equator)
+    const open = computeSphericalEyePaths(metrics, 0, 0);
+    assert.ok(open.yUpperBotApex < open.yEq - 14, `expected upward arch at c=0, got ${open.yUpperBotApex} vs ${open.yEq}`);
+
+    // ~48% closed: lash crosses the spherical equator
+    const mid = computeSphericalEyePaths(metrics, 0.48, 0);
+    assert.ok(Math.abs(mid.yUpperBotApex - mid.yEq) < 2.5, `expected equator crossing near c=0.48, got ${mid.yUpperBotApex} vs ${mid.yEq}`);
+
+    // ~68% partially closed: lash bottom curves convexly DOWNWARD (> yEq) around lower eyeball
+    // while eye remains partially open (yLowerApex - yUpperBotApex > 8px)!
+    const partial = computeSphericalEyePaths(metrics, 0.68, 0);
+    assert.ok(
+      partial.yUpperBotApex > partial.yEq + 3.0,
+      `expected downward convex spherical curve (> ${partial.yEq + 3}), got ${partial.yUpperBotApex}`
+    );
+    assert.ok(
+      partial.yLowerApex - partial.yUpperBotApex > 8.0,
+      `expected open iris/sclera crescent beneath curved lash, gap=${partial.yLowerApex - partial.yUpperBotApex}`
+    );
+
+    // Squint lifts the lower eyelid upward
+    const squinted = computeSphericalEyePaths(metrics, 0.35, 0.8);
+    assert.ok(squinted.yLowerApex < open.yLowerApex - 4.0, "expected squint to push lower lid upward");
+
+    // Full closure: upper lash meets lower lid cleanly
+    const closed = computeSphericalEyePaths(metrics, 1.0, 0);
+    assert.ok(Math.abs(closed.yLowerApex - closed.yUpperBotApex) < 0.01);
+
+    // Continuity at c = 0 -> 0.005 -> 0.02 (zero snap between resting open eye and start of blink)
+    const tiny = computeSphericalEyePaths(metrics, 0.005, 0);
+    const openNums = (open.apertureD.match(/-?\d+\.\d+/g) || []).map(Number);
+    const tinyNums = (tiny.apertureD.match(/-?\d+\.\d+/g) || []).map(Number);
+    assert.equal(openNums.length, tinyNums.length);
+    for (let i = 0; i < openNums.length; i++) {
+      assert.ok(
+        Math.abs(openNums[i] - tinyNums[i]) < 0.45,
+        `expected smooth continuity at c=0->0.005 (coord ${i}: ${openNums[i]} vs ${tinyNums[i]})`
+      );
+    }
+    // Outer control handle X at c=0 sits near 13% of eye width (302 + 0.13 * 64 = 310.32), giving a full rounded almond corner
+    assert.ok(
+      openNums[2] > 309 && openNums[2] < 312,
+      `expected rounded outer eye corner handle near 310.3, got ${openNums[2]}`
     );
   });
 });

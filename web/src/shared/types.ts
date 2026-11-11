@@ -49,6 +49,7 @@ export interface ParamFrame {
   visemeE?: number;
   visemeO?: number;
   bounceAmount?: number;
+  poseSmoothing?: number;
   physicsEnabled?: boolean;
   physicsAmount?: number;
   depthZoomAmount?: number;
