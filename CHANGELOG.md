@@ -4,7 +4,7 @@ All notable user-facing changes to **SVGTuber** are documented in this file.
 
 ---
 
-## [Unreleased]
+## [v0.0.10] — 2026-11-10
 
 ### 🎨 Embedded Default Avatars & Studio Creator Character
 - **Zero-Setup Embedded Starter Roster (`(default)`)**: Bundled 5 ready-to-stream default avatars (`avatar.svg`, `classic_avatar.svg`, `cow_avatar.svg`, `robot_avatar.svg`, `triangle_robot_avatar.svg`) and starter accessories directly inside the `svgtuber` binary (`@default~*`), clearly labeled with `(default)` in the Studio avatar selector alongside any custom or same-named workspace SVG files.

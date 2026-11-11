@@ -420,7 +420,7 @@ func defaultAvatarCandidates() []string {
 func currentNormalizedVersion() string {
 	curVer := version
 	if curVer == "" || curVer == "dev" {
-		return "0.0.9"
+		return "0.0.10"
 	}
 	return updater.NormalizeVersion(curVer)
 }
