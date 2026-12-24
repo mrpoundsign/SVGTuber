@@ -28,6 +28,7 @@
 - **Always build and run checks from WSL, never natively on Windows**: Native Windows builds/commands open a terminal window (or lack the MinGW `-H windowsgui` cross-compile environment in `build.sh`). Always invoke builds, tests, and linters inside WSL (e.g., `wsl bash -lc "./build.sh windows"` or `wsl bash -lc "..."`).
 - Always run `go fix ./...` (or verify with `go fix -diff ./...`), `golangci-lint-v2 run ./...`, `go vet ./...`, and `go test ./...` inside WSL before finalizing changes or creating commits.
 - **Pre-commit hook**: Ensure pre-commit checks pass (`.githooks/pre-commit` and `.git/hooks/pre-commit`).
+- **Keep PR/Push CI Fast (`ci.yml` vs. `release.yml`)**: Never add MinGW cross-compilation or full Windows/Linux installer packaging to PR/push CI (`.github/workflows/ci.yml`). Keep PR CI focused on fast lint, typecheck, vet, unit tests, and lightweight compile checks (`go build ./...`), and reserve cross-platform CGo binary and installer packaging strictly for `.github/workflows/release.yml` (on `v*` tags / `workflow_dispatch`).
 - **Never modify user config files**: Never modify or overwrite the user's configuration files (`config.json`, `svgtuber.json`, etc.).
 
 ---
