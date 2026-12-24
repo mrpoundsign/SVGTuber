@@ -10,10 +10,10 @@ import {
 
 describe("Studio Self-Updater Helpers", () => {
   test("normalizeVersionTag and formatUpdateBadgeText format version strings consistently", () => {
-    assert.equal(normalizeVersionTag("0.0.10"), "v0.0.10");
-    assert.equal(normalizeVersionTag("v0.0.10"), "v0.0.10");
-    assert.equal(normalizeVersionTag(""), "v0.0.10");
-    assert.equal(formatUpdateBadgeText("0.0.10"), "⬆ Update v0.0.10");
+    assert.equal(normalizeVersionTag("0.1.0"), "v0.1.0");
+    assert.equal(normalizeVersionTag("v0.1.0"), "v0.1.0");
+    assert.equal(normalizeVersionTag(""), "v0.1.0");
+    assert.equal(formatUpdateBadgeText("0.1.0"), "⬆ Update v0.1.0");
   });
 
   test("formatAssetSize formats bytes into human-readable units", () => {

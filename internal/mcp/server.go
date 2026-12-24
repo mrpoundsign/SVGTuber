@@ -120,7 +120,7 @@ func (s *Server) handlePayload(payload []byte) {
 			},
 			ServerInfo: ServerInfo{
 				Name:    "svgtuber-mcp",
-				Version: "0.0.10",
+				Version: "0.1.0",
 			},
 			Instructions: ServerInstructions,
 		}
