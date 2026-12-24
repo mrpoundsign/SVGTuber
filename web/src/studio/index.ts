@@ -202,6 +202,10 @@ const sliderPitchMultiplier = document.getElementById("slider-pitch-multiplier")
 const sliderDepthZoom = document.getElementById("slider-depth-zoom") as HTMLInputElement | null;
 const checkboxPerspectiveSkew = document.getElementById("checkbox-perspective-skew") as HTMLInputElement | null;
 const sliderPerspectiveAmount = document.getElementById("slider-perspective-amount") as HTMLInputElement | null;
+const sliderFacingYaw = document.getElementById("slider-facing-yaw") as HTMLInputElement | null;
+const btnFacingLeft = document.getElementById("btn-facing-left") as HTMLButtonElement | null;
+const btnFacingCenter = document.getElementById("btn-facing-center") as HTMLButtonElement | null;
+const btnFacingRight = document.getElementById("btn-facing-right") as HTMLButtonElement | null;
 
 const sliderMicGain = document.getElementById("slider-mic-gain") as HTMLInputElement | null;
 const sliderNoiseGate = document.getElementById("slider-noise-gate") as HTMLInputElement | null;
@@ -225,6 +229,7 @@ const valYawMultiplier = document.getElementById("val-yaw-multiplier") as HTMLEl
 const valPitchMultiplier = document.getElementById("val-pitch-multiplier") as HTMLElement | null;
 const valDepthZoom = document.getElementById("val-depth-zoom") as HTMLElement | null;
 const valPerspectiveAmount = document.getElementById("val-perspective-amount") as HTMLElement | null;
+const valFacingYaw = document.getElementById("val-facing-yaw") as HTMLElement | null;
 
 const btnSaveSettings = document.getElementById("btn-save-settings") as HTMLButtonElement | null;
 const btnResetSettings = document.getElementById("btn-reset-settings") as HTMLButtonElement | null;
@@ -1830,6 +1835,8 @@ function broadcastSettingsSync(settings: SettingsPayload, preview25D = false) {
           settings.tracking?.perspectiveSkewAmount !== undefined
             ? settings.tracking.perspectiveSkewAmount
             : 1.0,
+        facingYaw:
+          settings.tracking?.facingYaw !== undefined ? settings.tracking.facingYaw : 0,
         previewAt: preview25D ? Date.now() : 0,
       })
     );
@@ -1922,6 +1929,21 @@ function syncSettingsToUI(s: SettingsPayload | null) {
       checkboxPerspectiveSkew.checked = t.perspectiveSkewEnabled !== false;
     if (sliderPerspectiveAmount)
       sliderPerspectiveAmount.value = String(t.perspectiveSkewAmount !== undefined ? t.perspectiveSkewAmount : 1.0);
+    if (sliderFacingYaw) {
+      let facingVal = t.facingYaw;
+      if (facingVal === undefined) {
+        try {
+          const rawSaved = localStorage.getItem("svgtuber_persp_skew");
+          if (rawSaved) {
+            const parsed = JSON.parse(rawSaved);
+            if (typeof parsed.facingYaw === "number" && !isNaN(parsed.facingYaw)) {
+              facingVal = parsed.facingYaw;
+            }
+          }
+        } catch {}
+      }
+      sliderFacingYaw.value = String(facingVal !== undefined ? facingVal : 0);
+    }
   }
   if (s.audio) {
     const a = s.audio;
@@ -1997,6 +2019,11 @@ function updateSliderLabels() {
     valDepthZoom.textContent = `${parseFloat(sliderDepthZoom.value).toFixed(2)}x`;
   if (valPerspectiveAmount && sliderPerspectiveAmount)
     valPerspectiveAmount.textContent = `${parseFloat(sliderPerspectiveAmount.value).toFixed(1)}x`;
+  if (valFacingYaw && sliderFacingYaw) {
+    const fy = Math.round(parseFloat(sliderFacingYaw.value || "0"));
+    valFacingYaw.textContent =
+      fy === 0 ? "Center (0°)" : fy < 0 ? `Left ${Math.abs(fy)}°` : `Right ${fy}°`;
+  }
 
   if (smileThresholdMarker && sliderSmileThreshold) {
     const smilePercent = Math.min(100, Math.round(parseFloat(sliderSmileThreshold.value) * 100));
@@ -2083,6 +2110,7 @@ function collectSettingsFromUI(): SettingsPayload {
       perspectiveSkewAmount: parseFloat(
         sliderPerspectiveAmount?.value !== undefined ? sliderPerspectiveAmount.value : "1.0"
       ),
+      facingYaw: parseFloat(sliderFacingYaw?.value !== undefined ? sliderFacingYaw.value : "0"),
       calibration: activeSettings?.tracking?.calibration,
     },
     audio: {
@@ -2126,6 +2154,7 @@ function onSliderInput(e?: Event) {
   sliderPitchMultiplier,
   sliderDepthZoom,
   sliderPerspectiveAmount,
+  sliderFacingYaw,
   sliderMicGain,
   sliderNoiseGate,
   sliderDecaySmooth,
@@ -2156,6 +2185,19 @@ if (settingsModeSelect) settingsModeSelect.addEventListener("change", onModeChan
   checkboxPerspectiveSkew,
 ].forEach((cb) => {
   if (cb) cb.addEventListener("change", onSliderInput);
+});
+
+[
+  { btn: btnFacingLeft, val: -22 },
+  { btn: btnFacingCenter, val: 0 },
+  { btn: btnFacingRight, val: 22 },
+].forEach(({ btn, val }) => {
+  if (btn && sliderFacingYaw) {
+    btn.addEventListener("click", () => {
+      sliderFacingYaw.value = String(val);
+      onSliderInput();
+    });
+  }
 });
 
 [selectAutoBlinkMode, selectAutoGazeMode, selectAutoTiltMode].forEach((sel) => {

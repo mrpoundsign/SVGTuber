@@ -246,6 +246,17 @@ function findAnchorTarget(svg, targetName, bindings = []) {
   if (target) return target;
   return svg;
 }
+function project3DEllipsoid(x0, y0, z0, dPhi, dTheta) {
+  const cosP = Math.cos(dPhi);
+  const sinP = Math.sin(dPhi);
+  const cosT = Math.cos(dTheta);
+  const sinT = Math.sin(dTheta);
+  const x1 = x0 * cosP + z0 * sinP;
+  const zY = -x0 * sinP + z0 * cosP;
+  const y1 = y0 * cosT + zY * sinT;
+  const z1 = -y0 * sinT + zY * cosT;
+  return { x1, y1, z1, zY };
+}
 function softArcDeg(deg, maxArcDeg = 38) {
   if (!deg || isNaN(deg)) return 0;
   return maxArcDeg * Math.tanh(deg / maxArcDeg);
@@ -340,6 +351,18 @@ function isMechanicalAvatar(svg, headNode) {
   return { isMechanical: false, forceSpherical: false };
 }
 function classifyRigBindings25D(svg, bindings, fallbackCenter) {
+  if (typeof svg.querySelectorAll === "function") {
+    for (const cls of ["svgtuber-25d-clip-wrap", "svgtuber-head-clip-wrap", "svgtuber-visor-clip-wrap"]) {
+      svg.querySelectorAll(`.${cls}`).forEach((wrap) => {
+        const parent = wrap.parentNode;
+        if (!parent) return;
+        while (wrap.firstChild) {
+          parent.insertBefore(wrap.firstChild, wrap);
+        }
+        parent.removeChild(wrap);
+      });
+    }
+  }
   let headCenterCx = 0;
   let headCenterCy = 0;
   let headHalfWidth = 120;
@@ -467,9 +490,114 @@ function classifyRigBindings25D(svg, bindings, fallbackCenter) {
     });
     b._isBodyRoot = !b._isHeadRoot && !b.isAccessoryBinding && !hasExplicitFollow && (lowerId === "layer_body" || lowerId === "body" || lowerId === "body_group" || lowerId === "torso" || lowerLabel.startsWith("body ") || lowerLabel.startsWith("body[") || lowerLabel.startsWith("body_group"));
   }
+  let bodyCenterCx = headCenterCx;
+  let bodyHalfWidth = Math.max(120, headHalfWidth * 1.45);
+  let torsoEl = null;
+  const bodyBinding = bindings.find((b) => b._isBodyRoot);
+  const bodyNode = bodyBinding?.el || findAnchorTarget(svg, "layer_body", bindings);
+  if (bodyNode && bodyNode !== svg) {
+    try {
+      torsoEl = bodyNode.querySelector("#Body, #body, #torso") || bodyNode;
+      const bb = torsoEl.getBBox();
+      if (bb && bb.width > 0) {
+        bodyCenterCx = bb.x + bb.width / 2;
+        bodyHalfWidth = Math.max(60, bb.width / 2);
+      }
+      if (bodyNode.children) {
+        Array.from(bodyNode.children).forEach((child) => {
+          const gChild = child;
+          if (!gChild || gChild === torsoEl || gChild.classList?.contains("svgtuber-accessory")) return;
+          if (bindings.some((ex) => ex.el === gChild || ex.el.contains(gChild) || gChild.contains(ex.el))) return;
+          const rawMeta = `${gChild.id || ""} ${gChild.getAttribute("inkscape:label") || ""} ${gChild.getAttribute("data-name") || ""}`;
+          const tok = tokenizeMeta(rawMeta.toLowerCase());
+          if (/\b(neck|arms?)\b/.test(tok)) return;
+          pushAutoBinding(gChild, rawMeta || "body_detail");
+        });
+      }
+    } catch {
+    }
+  }
+  const isMech = mechInfo.isMechanical && !mechInfo.forceSpherical;
+  let visorEl = null;
+  let visorBBox = null;
+  if (isMech && headNode && headNode !== svg) {
+    if (skullBaseEl && skullBaseEl !== headNode) {
+      try {
+        visorEl = skullBaseEl.querySelector(
+          '[id*="Visor_Glass" i], [id*="Visor_Screen" i], [data-name*="Visor_Glass" i], [data-name*="Visor_Screen" i]'
+        );
+        if (visorEl && typeof visorEl.getBBox === "function") {
+          const vb = visorEl.getBBox();
+          if (vb && vb.width > 0 && vb.height > 0) {
+            visorBBox = { x: vb.x, y: vb.y, width: vb.width, height: vb.height };
+          }
+        }
+      } catch {
+      }
+    }
+    if (skullBaseEl && skullBaseEl !== headNode && !bindings.some((ex) => ex.el === skullBaseEl)) {
+      pushAutoBinding(skullBaseEl, skullBaseEl.id || "Head_Base_Group");
+    }
+    const existingLeftSide = headNode.querySelector(
+      '[id*="Head_Side_Left" i], [data-name*="Head_Side_Left" i], [inkscape\\:label*="Head_Side_Left" i]'
+    );
+    const existingRightSide = headNode.querySelector(
+      '[id*="Head_Side_Right" i], [data-name*="Head_Side_Right" i], [inkscape\\:label*="Head_Side_Right" i]'
+    );
+    if (existingLeftSide) pushAutoBinding(existingLeftSide, "Head_Side_Left_Group");
+    if (existingRightSide) pushAutoBinding(existingRightSide, "Head_Side_Right_Group");
+    if ((!existingLeftSide || !existingRightSide) && skullBaseEl && skullBaseEl !== headNode) {
+      const doc2 = svg.ownerDocument || (typeof document !== "undefined" ? document : null);
+      const headShape = skullBaseEl.querySelector("#Head, #head, path, rect, polygon") || (skullBaseEl.tagName?.toLowerCase() !== "g" ? skullBaseEl : null);
+      if (doc2 && typeof doc2.createElementNS === "function" && headShape) {
+        const makeSidePanel = (sideId, sideSign) => {
+          const g = doc2.createElementNS("http://www.w3.org/2000/svg", "g");
+          g.setAttribute("id", sideId);
+          g.setAttribute("style", "display: none;");
+          const clone = headShape.cloneNode(true);
+          clone.removeAttribute("id");
+          clone.setAttribute("fill", "#1e293b");
+          clone.setAttribute("stroke", "#0f172a");
+          clone.setAttribute("filter", "none");
+          g.appendChild(clone);
+          const firstEar = headNode.querySelector('[id*="Ear_" i], [id*="ear_" i]');
+          headNode.insertBefore(g, firstEar || skullBaseEl);
+          const hb = skullBaseEl.getBBox();
+          bindings.push({
+            el: g,
+            id: sideId,
+            label: sideId,
+            cx: hb && hb.width > 0 ? hb.x + hb.width / 2 : headCenterCx,
+            cy: hb && hb.height > 0 ? hb.y + hb.height / 2 : headCenterCy,
+            bbox: hb && hb.width > 0 ? { x: hb.x, y: hb.y, width: hb.width, height: hb.height } : void 0,
+            baseTransform: "",
+            directives: [],
+            _sideOffset: sideSign,
+            _partRole: "mech_head_side",
+            _mechSideMode: "prism",
+            _scaleCx: headCenterCx,
+            _scaleCy: headCenterCy,
+            _headCenterCx: headCenterCx,
+            _headCenterCy: headCenterCy,
+            _headRx: headHalfWidth,
+            _headRy: headHalfHeight
+          });
+        };
+        try {
+          if (!existingLeftSide) makeSidePanel("Head_Side_Left_Group", -1);
+          if (!existingRightSide) makeSidePanel("Head_Side_Right_Group", 1);
+        } catch {
+        }
+      }
+    }
+  }
   const initialCount = bindings.length;
   for (let idx = 0; idx < initialCount; idx++) {
     const b = bindings[idx];
+    if (b.isAccessoryBinding) {
+      b._partRole = "other";
+      continue;
+    }
     let localCx = b.cx;
     let localCy = b.cy;
     if (b.bbox && b.bbox.width > 0) {
@@ -496,6 +624,20 @@ function classifyRigBindings25D(svg, bindings, fallbackCenter) {
     b._mirrorSign = mirrorSign;
     b._headRx = headHalfWidth;
     b._headRy = headHalfHeight;
+    b._headCenterCx = headCenterCx;
+    b._headCenterCy = headCenterCy;
+    b._followYaw = void 0;
+    b._followPitch = void 0;
+    for (const d of b.directives) {
+      const dt = (d.type || d.Type || d.name || "").toLowerCase().trim();
+      if (dt === "follow") {
+        const dp = d.params || d.Params || {};
+        const fy = parseFloat(dp.yaw || "0");
+        const fp = parseFloat(dp.pitch || "0");
+        if (!isNaN(fy)) b._followYaw = (b._followYaw || 0) + fy;
+        if (!isNaN(fp)) b._followPitch = (b._followPitch || 0) + fp;
+      }
+    }
     if (b._isHeadRoot) {
       b._partRole = "head_root";
       b._sideOffset = 0;
@@ -522,15 +664,64 @@ function classifyRigBindings25D(svg, bindings, fallbackCenter) {
     const inHead = Boolean(headNode && headNode !== svg && headNode.contains(b.el));
     if (!inHead) {
       const extTok = tokenizeMeta(`${(b.id || "").toLowerCase()} ${(b.label || "").toLowerCase()}`);
+      b._bodyRx = bodyHalfWidth;
+      if (b._isBodyRoot) {
+        b._partRole = "body_root";
+        b._scaleCx = bodyCenterCx;
+        b._sideOffset = 0;
+        continue;
+      }
+      if (bodyNode && bodyNode !== svg && bodyNode.contains(b.el)) {
+        const bodyIntermediateAncestors = bindings.filter(
+          (pb) => pb !== b && !pb._isBodyRoot && Boolean(bodyNode.contains(pb.el)) && Boolean(pb.el && typeof pb.el.contains === "function" && pb.el.contains(b.el))
+        );
+        if (bodyIntermediateAncestors.length > 0) {
+          b._partRole = "other";
+          continue;
+        }
+      }
+      const isBehindTorso = Boolean(
+        bodyNode && bodyNode !== svg && torsoEl && torsoEl !== bodyNode && torsoEl !== b.el && bodyNode.contains(b.el) && typeof b.el.compareDocumentPosition === "function" && (b.el.compareDocumentPosition(torsoEl) & 4) !== 0
+      );
+      const hasSwayExt = b.directives.some((d) => {
+        const t = (d.type || d.Type || d.name || "").toLowerCase().trim();
+        return t === "sway";
+      });
       if (/\b(back\s+hair|hair\s+back)\b/.test(extTok)) {
         b._partRole = "outer_back_hair";
         b._isBackOfHead = true;
         b._scaleCx = headCenterCx;
         b._scaleCy = b.bbox && b.bbox.height > 0 ? b.bbox.y : b.cy;
-      } else if ((!mechInfo.isMechanical || mechInfo.forceSpherical) && /\bneck\b/.test(extTok) && !/\b(ring|pistons?|collar|necklace|accessory|tie|scarf)\b/.test(extTok)) {
-        b._partRole = "neck";
-        b._headSocketY = headTopY + headHeight * 0.85;
-        b._scaleCy = b.bbox && b.bbox.height > 0 ? b.bbox.y + b.bbox.height : b.cy;
+      } else if (/\bneck\b/.test(extTok) && !/\b(collar|necklace|tie|scarf)\b/.test(extTok)) {
+        if (!isMech && !/\b(ring|pistons?|accessory)\b/.test(extTok)) {
+          b._partRole = "neck";
+          b._headSocketY = headTopY + headHeight * 0.85;
+          b._scaleCy = b.bbox && b.bbox.height > 0 ? b.bbox.y + b.bbox.height : b.cy;
+        } else {
+          b._partRole = "other";
+        }
+      } else if (/\btail\b/.test(extTok)) {
+        b._partRole = "body_tail";
+        b._sideOffset = Math.max(-1, Math.min(1, (localCx - bodyCenterCx) / bodyHalfWidth));
+      } else if (/\b(arms?|hands?|paws?|sleeves?|claws?)\b/.test(extTok)) {
+        b._partRole = "body_arm";
+        b._sideOffset = Math.max(-1, Math.min(1, (localCx - bodyCenterCx) / bodyHalfWidth));
+        if (hasSwayExt) {
+          b._scaleCx = b.cx;
+          b._scaleCy = b.cy;
+        } else if (b.bbox && b.bbox.width > 0) {
+          b._scaleCx = b._sideOffset < 0 ? b.bbox.x + b.bbox.width : b.bbox.x;
+          b._scaleCy = b.bbox.y;
+        }
+      } else if (/\b(hood\s+back|back\s+hood|cape|cloak|wing|wings|backpack)\b/.test(extTok) || isBehindTorso && !/\b(collar|chest|pebble|prop|badge|tie|scarf|necklace|bell|core)\b/.test(extTok)) {
+        b._partRole = "body_back";
+        b._sideOffset = Math.max(-1, Math.min(1, (localCx - bodyCenterCx) / bodyHalfWidth));
+      } else if (/\b(collar|chest|pebble|prop|badge|tie|scarf|necklace|bell|core)\b/.test(extTok)) {
+        b._partRole = "body_front";
+        b._sideOffset = Math.max(-1, Math.min(1, (localCx - bodyCenterCx) / bodyHalfWidth));
+      } else if (bodyNode && bodyNode !== svg && bodyNode.contains(b.el)) {
+        b._partRole = "body_detail";
+        b._sideOffset = Math.max(-1, Math.min(1, (localCx - bodyCenterCx) / bodyHalfWidth));
       } else {
         b._partRole = "other";
       }
@@ -579,7 +770,26 @@ function classifyRigBindings25D(svg, bindings, fallbackCenter) {
     const isNoseOrSnout = /\b(nose|snout|muzzle|beak)\b/.test(tokCombined);
     const isMouth = /\b(mouth|lips?)\b/.test(tokCombined);
     const isFloatingAmbient = /\b(sparkle|aura|halo)\b/.test(tokCombined);
-    if (isBackHair) {
+    if (isMech && skullBaseEl && b.el === skullBaseEl) {
+      b._partRole = "mech_head_base";
+      b._scaleCx = headCenterCx;
+      b._scaleCy = headCenterCy;
+      b._sideOffset = 0;
+    } else if (isMech && /\bhead\s+side\s+(left|right)\b/.test(tokCombined)) {
+      const sideSign = /\bleft\b/.test(tokCombined) ? -1 : 1;
+      b._partRole = "mech_head_side";
+      b._sideOffset = sideSign;
+      if (b.el.getAttribute?.("data-hinge") === "vertical") {
+        b._mechSideMode = "hinged";
+        b._hingeX = headCenterCx + sideSign * headHalfWidth;
+        b._scaleCx = b._hingeX;
+        b._scaleCy = headCenterCy;
+      } else {
+        b._mechSideMode = "prism";
+        b._scaleCx = headCenterCx;
+        b._scaleCy = headCenterCy;
+      }
+    } else if (isBackHair) {
       b._partRole = "back_hair";
       b._isBackOfHead = true;
     } else if (isFloatingAmbient) {
@@ -622,11 +832,18 @@ function classifyRigBindings25D(svg, bindings, fallbackCenter) {
         }
       });
     } else if (isFrontHair || isHairLike && !isSideHair && !isCrownHornOrTuft && Math.abs(b._sideOffset || 0) < 0.38) {
-      b._partRole = "hair_front";
+      const isWideHairDome = Boolean(b.bbox && b.bbox.width > headHalfWidth * 1.65 && Math.abs(b._sideOffset || 0) < 0.25);
+      const isBangName = /\b(forelock|bangs?)\b/.test(tokCombined);
+      if (/\bcrown\b/.test(tokCombined) || !isBangName && isWideHairDome) {
+        b._partRole = "hair_crown";
+        b._scaleCx = headCenterCx;
+      } else {
+        b._partRole = "hair_front";
+      }
     } else if (isSideHair) {
       b._partRole = "side_hair";
     } else if (isAnatomicalEar) {
-      b._partRole = "ear";
+      b._partRole = isMech ? "mech_ear" : "ear";
     } else if (hasSway || isCrownHornOrTuft) {
       b._partRole = "ear_or_horn";
     } else if (isMouth) {
@@ -634,12 +851,121 @@ function classifyRigBindings25D(svg, bindings, fallbackCenter) {
     } else {
       b._partRole = "face_feature";
     }
+    if (isMech && visorBBox && (b._partRole === "face_feature" || b._partRole === "face_mouth" || b._partRole === "face_dist")) {
+      const margin = 8;
+      if (headSpaceCx >= visorBBox.x - margin && headSpaceCx <= visorBBox.x + visorBBox.width + margin && headSpaceCy >= visorBBox.y - margin && headSpaceCy <= visorBBox.y + visorBBox.height + margin) {
+        b._inVisor = true;
+      }
+    }
+  }
+  const doc = svg.ownerDocument || (typeof document !== "undefined" ? document : null);
+  if (doc && typeof doc.createElementNS === "function" && typeof svg.querySelector === "function") {
+    const svgNs = "http://www.w3.org/2000/svg";
+    const ensureDefs = () => {
+      let defs = svg.querySelector("defs");
+      if (!defs && typeof svg.insertBefore === "function") {
+        defs = doc.createElementNS(svgNs, "defs");
+        svg.insertBefore(defs, svg.firstChild);
+      }
+      return defs;
+    };
+    const collectClipTransform = (shape, stopAt) => {
+      const parts = [];
+      let cur = shape;
+      while (cur) {
+        const t = (cur.getAttribute?.("transform") || "").trim();
+        if (t) parts.unshift(t);
+        if (cur === stopAt) break;
+        cur = cur.parentElement || cur.parentNode;
+      }
+      return parts.join(" ");
+    };
+    const buildClipPath = (clipId, sourceEl, shapeId) => {
+      const defs = ensureDefs();
+      if (!defs) return false;
+      defs.querySelector?.(`#${clipId}`)?.remove();
+      const isGroup = sourceEl.tagName?.toLowerCase() === "g";
+      const shapes = isGroup ? typeof sourceEl.querySelectorAll === "function" ? Array.from(
+        sourceEl.querySelectorAll("path, rect, circle, ellipse, polygon, polyline")
+      ) : [] : [sourceEl];
+      if (shapes.length === 0) return false;
+      const clipEl = doc.createElementNS(svgNs, "clipPath");
+      clipEl.setAttribute("id", clipId);
+      clipEl.setAttribute("clipPathUnits", "userSpaceOnUse");
+      shapes.forEach((shape, idx) => {
+        const clone = shape.cloneNode(true);
+        clone.removeAttribute("id");
+        clone.removeAttribute("filter");
+        clone.removeAttribute("style");
+        clone.removeAttribute("opacity");
+        clone.removeAttribute("class");
+        const composedTransform = collectClipTransform(shape, sourceEl);
+        if (composedTransform) {
+          clone.setAttribute("transform", composedTransform);
+        } else {
+          clone.removeAttribute("transform");
+        }
+        if (shapeId) {
+          clone.setAttribute("class", "svgtuber-visor-clip-shape");
+          if (idx === 0) {
+            clone.setAttribute("id", shapeId);
+          }
+          if (clone.dataset) {
+            clone.dataset.baseTransform = composedTransform;
+          }
+        }
+        clipEl.appendChild(clone);
+      });
+      defs.appendChild(clipEl);
+      return true;
+    };
+    const wrapWithClip = (el, clipId, className) => {
+      const parent = el.parentNode;
+      if (!parent || parent.classList?.contains(className)) return;
+      const wrap = doc.createElementNS(svgNs, "g");
+      wrap.setAttribute("class", className);
+      wrap.setAttribute("clip-path", `url(#${clipId})`);
+      parent.insertBefore(wrap, el);
+      wrap.appendChild(el);
+    };
+    try {
+      if (torsoEl && bodyNode && torsoEl !== bodyNode) {
+        const detailTargets = bindings.filter(
+          (cand) => cand._partRole === "body_detail" && cand.directives.length === 0 && cand.el !== torsoEl && Boolean(bodyNode.contains(cand.el))
+        );
+        if (detailTargets.length > 0 && buildClipPath("svgtuber_body_clip", torsoEl)) {
+          detailTargets.forEach((cand) => wrapWithClip(cand.el, "svgtuber_body_clip", "svgtuber-25d-clip-wrap"));
+        }
+      }
+      if (!isMech && skullBaseEl) {
+        const headClipSource = skullBaseEl.querySelector("#Head, #head, #ellipse7, path, ellipse") || (skullBaseEl.tagName?.toLowerCase() !== "g" ? skullBaseEl : null);
+        const cheekTargets = bindings.filter((cand) => {
+          if (cand._partRole !== "face_feature") return false;
+          const meta = tokenizeMeta(`${cand.id || ""} ${cand.label || ""}`.toLowerCase());
+          return /\b(cheek\s+warmth|blush)\b/.test(meta);
+        });
+        if (headClipSource && cheekTargets.length > 0 && buildClipPath("svgtuber_head_clip", headClipSource)) {
+          cheekTargets.forEach((cand) => wrapWithClip(cand.el, "svgtuber_head_clip", "svgtuber-head-clip-wrap"));
+        }
+      }
+      if (isMech && visorEl) {
+        const visorTargets = bindings.filter((cand) => cand._inVisor);
+        if (visorTargets.length > 0 && buildClipPath("svgtuber_visor_clip", visorEl, "svgtuber_visor_clip_shape")) {
+          visorTargets.forEach((cand) => wrapWithClip(cand.el, "svgtuber_visor_clip", "svgtuber-visor-clip-wrap"));
+        }
+      }
+    } catch {
+    }
   }
   return {
     isMechanical: mechInfo.isMechanical,
     forceSpherical: mechInfo.forceSpherical,
     headRx: headHalfWidth,
-    headRy: headHalfHeight
+    headRy: headHalfHeight,
+    headCenterCx,
+    headCenterCy,
+    bodyCenterCx,
+    bodyRx: bodyHalfWidth
   };
 }
 function compute25DPerspective(opts) {
@@ -666,44 +992,174 @@ function compute25DPerspective(opts) {
   if (amt > 0) {
     const effYaw = softArcDeg(yaw, 38);
     const effPitch = softArcDeg(pitch, 30);
-    const dPhi = Math.max(-0.62, Math.min(0.62, effYaw * 0.72 * amt * Math.PI / 180));
-    const dTheta = Math.max(-0.5, Math.min(0.5, effPitch * 0.65 * amt * Math.PI / 180));
+    const dirYaw = opts.directiveYaw !== void 0 ? opts.directiveYaw : effYaw;
+    const dirPitch = opts.directivePitch !== void 0 ? opts.directivePitch : effPitch;
+    const dPhi = softArcDeg(effYaw * 0.78 * amt, 38) * Math.PI / 180;
+    const dTheta = softArcDeg(effPitch * 0.68 * amt, 30) * Math.PI / 180;
     const sinDPhi = Math.sin(dPhi);
     const cosDPhi = Math.cos(dPhi);
     const sinDTheta = Math.sin(dTheta);
     const cosDTheta = Math.cos(dTheta);
     const blendAmt = Math.min(1, amt);
-    if (role === "head_root") {
-      sx *= 1 - (1 - cosYaw) * 0.14 * amt;
-      sy *= 1 - (1 - cosPitch) * 0.1 * amt;
-      skewY += -sinYaw * sinPitch * 2.2 * amt;
-      extraTx += -sinYaw * headRx * 0.06 * amt;
+    const bodyYaw = opts.bodyYaw !== void 0 ? opts.bodyYaw : yaw * 0.25;
+    const effBodyYaw = softArcDeg(bodyYaw, 34);
+    const bDPhi = softArcDeg(effBodyYaw * 0.74 * amt, 34) * Math.PI / 180;
+    const sinBDPhi = Math.sin(bDPhi);
+    const cosBDPhi = Math.cos(bDPhi);
+    const bodyRx = opts.bodyRx && opts.bodyRx > 20 ? opts.bodyRx : 210;
+    if (role === "body_root") {
+      sx *= Math.max(0.86, 1 - (1 - cosBDPhi) * 0.16);
+      sy *= Math.max(0.92, 1 - (1 - cosDTheta) * 0.06);
+    } else if (role === "body_front") {
+      const targetTx = bodyRx * 0.13 * sinBDPhi;
+      const alreadyFollowTx = opts.followYaw && opts.followYaw > 0 ? dirYaw * (opts.followYaw / 15) : 0;
+      const remTx = targetTx - alreadyFollowTx * blendAmt;
+      const minAddTx = bodyRx * 0.02 * sinBDPhi;
+      if (opts.followYaw && opts.followYaw > 0) {
+        extraTx += targetTx >= 0 ? Math.max(Math.min(minAddTx, targetTx), remTx) : Math.min(Math.max(minAddTx, targetTx), remTx);
+      } else {
+        extraTx += targetTx;
+      }
+      sx *= Math.max(0.82, cosBDPhi);
+      skewY += -sinBDPhi * sinDTheta * 1.4;
+    } else if (role === "body_back") {
+      extraTx += -sinBDPhi * bodyRx * 0.14;
+      sx *= Math.max(0.86, 1 - (1 - cosBDPhi) * 0.28);
+    } else if (role === "body_detail") {
+      if (Math.abs(side) < 0.25) {
+        extraTx += bodyRx * 0.1 * sinBDPhi;
+        sx *= Math.max(0.82, cosBDPhi);
+      } else {
+        const phi0 = Math.asin(Math.max(-0.8, Math.min(0.8, side * 0.72)));
+        const phi1 = Math.max(-1.18, Math.min(1.18, phi0 + bDPhi));
+        extraTx += bodyRx * 0.22 * (Math.sin(phi1) - Math.sin(phi0));
+        const rawSx = Math.cos(phi1) / Math.max(0.38, Math.cos(phi0));
+        sx *= Math.max(0.66, Math.min(1.08, rawSx));
+      }
+      skewY += -sinBDPhi * sinDTheta * 1.2;
+    } else if (role === "body_arm") {
+      if (side * sinBDPhi >= 0) {
+        sx *= Math.max(0.76, 1 - Math.abs(side * sinBDPhi) * 0.42);
+      } else {
+        sx *= Math.min(1.06, 1 + Math.abs(side * sinBDPhi) * 0.16);
+      }
+      extraTx += sinBDPhi * bodyRx * 0.04;
+      skewY += -side * sinBDPhi * 1.6;
+    } else if (role === "body_tail") {
+      extraTx += -sinBDPhi * bodyRx * 0.18;
+      sx *= Math.max(0.84, 1 - (1 - cosBDPhi) * 0.35);
+    } else if (opts.isMechanical) {
+      const frontScaleX = Math.max(0.74, cosDPhi);
+      const frontScaleY = Math.max(0.86, cosDTheta);
+      const frontShiftX = headRx * 0.16 * sinDPhi;
+      const frontShiftY = headRy * 0.08 * sinDTheta;
+      if (role === "head_root") {
+      } else if (role === "mech_head_base") {
+        sx *= frontScaleX;
+        sy *= frontScaleY;
+        extraTx += frontShiftX;
+        extraTy += frontShiftY;
+      } else if (role === "mech_head_side") {
+        const isExposed = side * sinDPhi < -4e-3;
+        if (isExposed) {
+          if (opts.mechSideMode === "hinged") {
+            const hingeDx = frontShiftX - side * headRx * (1 - frontScaleX);
+            extraTx += hingeDx;
+            extraTy += frontShiftY;
+            sx *= Math.min(1, Math.abs(sinDPhi) * 1.45);
+            sy *= frontScaleY;
+            skewY += -side * sinDTheta * 3.5;
+          } else {
+            sx *= frontScaleX;
+            sy *= frontScaleY;
+            extraTx += frontShiftX - headRx * 0.28 * sinDPhi;
+            extraTy += frontShiftY - headRy * 0.05 * sinDTheta;
+          }
+        }
+      } else if (role === "mech_ear") {
+        const seamDx = frontShiftX - side * headRx * (1 - frontScaleX);
+        if (side * sinDPhi >= 0) {
+          extraTx += seamDx - side * Math.abs(sinDPhi) * headRx * 0.18;
+          sx *= Math.max(0.5, 1 - Math.abs(sinDPhi) * 1.35);
+        } else {
+          extraTx += seamDx + side * Math.abs(sinDPhi) * headRx * 0.1;
+          sx *= Math.min(1.12, 1 + Math.abs(sinDPhi) * 0.25);
+        }
+        extraTy += frontShiftY - sinDTheta * headRy * 0.16;
+        skewY += -side * sinDTheta * 3;
+      } else if (role === "ear_or_horn") {
+        extraTx += frontShiftX;
+        extraTy += frontShiftY;
+        sx *= Math.max(0.72, Math.min(1.12, 1 - side * sinDPhi * 0.22));
+      } else if (role === "hair_front" || role === "hair_crown") {
+        extraTx += frontShiftX;
+        extraTy += frontShiftY;
+        sx *= frontScaleX;
+        sy *= frontScaleY;
+      } else if (role === "face_feature" || role === "face_mouth") {
+        const depthMul = opts.inVisor ? 0.85 : 1;
+        extraTx += frontShiftX * depthMul;
+        extraTy += frontShiftY * depthMul;
+        sx *= frontScaleX;
+        sy *= frontScaleY;
+      } else if (role === "face_dist") {
+        const df = opts.distFactor !== void 0 ? Math.max(0, opts.distFactor) : 0;
+        const alreadyDistTx = dirYaw * df * 2.2;
+        const alreadyDistTy = dirPitch * df * 1.6;
+        const targetTx = opts.inVisor ? frontShiftX * 0.88 : frontShiftX * 1.08;
+        const targetTy = opts.inVisor ? frontShiftY * 0.88 : frontShiftY * 1.04;
+        extraTx += targetTx - alreadyDistTx * blendAmt;
+        extraTy += targetTy - alreadyDistTy * blendAmt;
+        sx *= frontScaleX;
+        sy *= frontScaleY;
+      }
+    } else if (role === "head_root") {
+      sx *= Math.max(0.86, 1 - (1 - cosDPhi) * 0.12);
+      sy *= Math.max(0.9, 1 - (1 - cosDTheta) * 0.08);
     } else if (role === "outer_back_hair" || role === "neck") {
     } else if (role === "ear") {
+      const x0 = side * 0.92;
+      const y0 = vert * 0.3;
+      const z0 = -0.22;
+      const pr = project3DEllipsoid(x0, y0, z0, dPhi, dTheta);
+      const targetTx = headRx * 0.92 * (pr.x1 - x0);
+      const targetTy = headRy * 0.85 * (pr.y1 - y0);
+      const alreadyFollowTx = opts.followYaw ? dirYaw * (opts.followYaw / 15) : 0;
+      const alreadyFollowTy = opts.followPitch ? dirPitch * (opts.followPitch / 15) : 0;
+      extraTx += targetTx - alreadyFollowTx * blendAmt;
+      extraTy += targetTy - alreadyFollowTy * blendAmt;
       if (side * sinDPhi >= 0) {
-        extraTx += -side * Math.abs(sinDPhi) * headRx * 0.36;
-        sx *= Math.max(0.52, 1 - Math.abs(side * sinDPhi) * 1.45);
+        sx *= Math.max(0.52, 1 - Math.abs(side * sinDPhi) * 1.25);
       } else {
-        extraTx += sinDPhi * headRx * 0.08;
-        sx *= Math.min(1.16, 1 + Math.abs(side * sinDPhi) * 0.42);
+        sx *= Math.min(1.16, 1 + Math.abs(side * sinDPhi) * 0.38);
       }
-      extraTy += -sinDTheta * headRy * 0.28;
-      skewY += -side * sinPitch * 4.5 * amt;
+      skewY += -side * sinDTheta * 4.2;
     } else if (role === "ear_or_horn") {
-      const asymK = side * sinYaw >= 0 ? 0.38 : 0.14;
-      const autoScale = 1 - side * sinYaw * asymK * amt - (1 - cosYaw) * 0.05 * amt;
+      const asymK = side * sinDPhi >= 0 ? 0.38 : 0.14;
+      const autoScale = 1 - side * sinDPhi * asymK - (1 - cosDPhi) * 0.05;
       sx *= Math.max(0.6, Math.min(1.16, autoScale));
-      skewY += -side * sinPitch * 4.5 * amt;
+      skewY += -side * sinDTheta * 4.2;
     } else if (role === "back_hair") {
-      const alreadyBackTx = effYaw * Math.min(0, opts.distFactor || 0) * 2.2;
-      const alreadyBackTy = effPitch * Math.min(0, opts.distFactor || 0) * 1.6;
+      const alreadyBackTx = dirYaw * Math.min(0, opts.distFactor || 0) * 2.2;
+      const alreadyBackTy = dirPitch * Math.min(0, opts.distFactor || 0) * 1.6;
       extraTx += -sinDPhi * headRx * 0.18 - alreadyBackTx * blendAmt;
       extraTy += -sinDTheta * headRy * 0.14 - alreadyBackTy * blendAmt;
       sx *= Math.max(0.88, 1 - (1 - cosDPhi) * 0.45);
+    } else if (role === "hair_crown") {
+      const df = Math.max(0, opts.distFactor || 0);
+      const alreadyDistTx = dirYaw * df * 2.2;
+      const alreadyDistTy = dirPitch * df * 1.6;
+      const pr = project3DEllipsoid(0, -0.35, 0.16, dPhi, dTheta);
+      const targetTx = headRx * 0.25 * pr.x1;
+      const targetTy = headRy * 0.18 * (pr.y1 - -0.35);
+      extraTx += targetTx - alreadyDistTx * blendAmt;
+      extraTy += targetTy - alreadyDistTy * blendAmt;
+      sx *= Math.max(0.88, 1 - (1 - cosDPhi) * 0.22);
+      sy *= Math.max(0.9, 1 - (1 - cosDTheta) * 0.2);
     } else if (role === "hair_front") {
       const df = Math.max(0, opts.distFactor || 0);
-      const alreadyDistTx = effYaw * df * 2.2;
-      const alreadyDistTy = effPitch * df * 1.6;
+      const alreadyDistTx = dirYaw * df * 2.2;
+      const alreadyDistTy = dirPitch * df * 1.6;
       const targetTx = headRx * 0.44 * sinDPhi;
       const minAddTx = headRx * 0.14 * sinDPhi;
       const remTx = targetTx - alreadyDistTx * blendAmt;
@@ -714,11 +1170,11 @@ function compute25DPerspective(opts) {
       extraTy += targetTy >= 0 ? Math.max(minAddTy, remTy) : Math.min(minAddTy, remTy);
       sx *= Math.max(0.82, 1 - (1 - cosDPhi) * 1.15);
       sy *= Math.max(0.86, 1 - (1 - cosDTheta) * 0.85);
-      skewY += -sinYaw * sinPitch * 1.8 * amt;
+      skewY += -sinDPhi * sinDTheta * 2.4;
     } else if (role === "side_hair") {
       const df = Math.max(0, opts.distFactor || 0);
-      const alreadyDistTx = effYaw * df * 2.2;
-      const alreadyDistTy = effPitch * df * 1.6;
+      const alreadyDistTx = dirYaw * df * 2.2;
+      const alreadyDistTy = dirPitch * df * 1.6;
       const targetTx = headRx * (side * sinDPhi >= 0 ? 0.16 : 0.36) * sinDPhi;
       extraTx += targetTx - alreadyDistTx * blendAmt;
       const targetTy = headRy * 0.24 * sinDTheta;
@@ -728,60 +1184,65 @@ function compute25DPerspective(opts) {
       } else {
         sx *= Math.min(1.1, 1 + Math.abs(side * sinDPhi) * 0.28);
       }
-      skewY += -sinYaw * sinPitch * 1.6 * amt;
+      skewY += -sinDPhi * sinDTheta * 2.2;
     } else if (role === "face_feature" || role === "face_mouth") {
       if (opts.bilateralWide) {
-        extraTx += headRx * 0.45 * sinDPhi;
-        extraTy += headRy * 0.38 * sinDTheta;
+        const pr = project3DEllipsoid(0, vert * 0.65, 1, dPhi, dTheta);
+        extraTx += headRx * 0.54 * pr.x1;
+        extraTy += headRy * 0.44 * (pr.y1 - vert * 0.65);
         sx *= Math.max(0.74, cosDPhi);
         sy *= Math.max(0.82, cosDTheta);
-        skewY += -sinYaw * sinPitch * 1.8 * amt;
+        skewY += -sinDPhi * sinDTheta * 2.4;
       } else {
-        const phi0 = Math.asin(Math.max(-0.82, Math.min(0.82, side * 0.8)));
-        const theta0 = Math.asin(Math.max(-0.78, Math.min(0.78, vert * 0.75)));
-        const phi1 = Math.max(-1.22, Math.min(1.22, phi0 + dPhi));
-        const theta1 = Math.max(-1.1, Math.min(1.1, theta0 + dTheta));
-        const rhoX = role === "face_mouth" ? 0.56 : 0.5;
-        const rhoY = role === "face_mouth" ? 0.44 : 0.42;
-        extraTx += headRx * rhoX * (Math.sin(phi1) - Math.sin(phi0));
-        extraTy += headRy * rhoY * (Math.sin(theta1) - Math.sin(theta0));
-        const rawSx = Math.cos(phi1) / Math.max(0.35, Math.cos(phi0));
+        const x0 = side * 0.78;
+        const y0 = vert * 0.72;
+        const baseZ = Math.sqrt(Math.max(0.16, 1 - x0 * x0 * (role === "face_mouth" ? 0.8 : 0.85) - y0 * y0 * (role === "face_mouth" ? 0.6 : 0.65)));
+        const z0 = role === "face_mouth" ? Math.max(0.45, baseZ * 1.06) : baseZ;
+        const pr = project3DEllipsoid(x0, y0, z0, dPhi, dTheta);
+        const rhoX = role === "face_mouth" ? 0.56 : 0.52;
+        const rhoY = role === "face_mouth" ? 0.46 : 0.44;
+        extraTx += headRx * rhoX * (pr.x1 - x0);
+        extraTy += headRy * rhoY * (pr.y1 - y0);
+        const rawSx = pr.zY / Math.max(0.35, z0);
         if (role === "face_mouth") {
-          const mouthSx = rawSx - (1 - cosDPhi) * 0.85;
+          const mouthSx = rawSx - (1 - cosDPhi) * 0.65;
           sx *= Math.max(0.7, Math.min(1.06, mouthSx));
         } else {
-          const dampedSx = rawSx < 1 ? 1 - (1 - rawSx) * 0.95 : 1 + (rawSx - 1) * 0.55;
+          const dampedSx = rawSx < 1 ? 1 - (1 - rawSx) * 0.9 : 1 + (rawSx - 1) * 0.45;
           sx *= Math.max(0.64, Math.min(1.1, dampedSx));
         }
-        const rawSy = Math.cos(theta1) / Math.max(0.35, Math.cos(theta0));
+        const rawSy = pr.z1 / Math.max(0.35, pr.zY);
         const dampedSy = rawSy < 1 ? 1 - (1 - rawSy) * 0.65 : 1 + (rawSy - 1) * 0.35;
         sy *= Math.max(0.78, Math.min(1.06, dampedSy));
-        skewY += -sinYaw * sinPitch * 2.2 * amt;
+        skewY += -sinDPhi * sinDTheta * 3;
       }
     } else if (role === "face_dist") {
       const df = opts.distFactor !== void 0 ? Math.max(0, opts.distFactor) : 0;
-      const alreadyDistTx = effYaw * df * 2.2;
-      const alreadyDistTy = effPitch * df * 1.6;
-      const targetTx = headRx * 0.6 * sinDPhi;
-      const minAddTx = sinYaw * (Math.max(0.08, df) * 8) * amt;
+      const alreadyDistTx = dirYaw * df * 2.2;
+      const alreadyDistTy = dirPitch * df * 1.6;
+      const x0 = side * 0.5;
+      const y0 = vert * 0.5;
+      const pr = project3DEllipsoid(x0, y0, 1.18, dPhi, dTheta);
+      const targetTx = headRx * 0.56 * (pr.x1 - x0);
+      const minAddTx = sinDPhi * (Math.max(0.08, df) * 8);
       const remTx = targetTx - alreadyDistTx * blendAmt;
       extraTx += targetTx >= 0 ? Math.max(minAddTx, remTx) : Math.min(minAddTx, remTx);
-      const targetTy = headRy * 0.48 * sinDTheta;
-      const minAddTy = sinPitch * (Math.max(0.08, df) * 10) * amt;
+      const targetTy = headRy * 0.46 * (pr.y1 - y0);
+      const minAddTy = sinDTheta * (Math.max(0.08, df) * 10);
       const remTy = targetTy - alreadyDistTy * blendAmt;
-      extraTy += (targetTy >= 0 ? Math.max(minAddTy, remTy) : Math.min(minAddTy, remTy)) - (1 - cosYaw) * 2.2 * amt;
+      extraTy += (targetTy >= 0 ? Math.max(minAddTy, remTy) : Math.min(minAddTy, remTy)) - (1 - cosDPhi) * 2.2;
       sx *= Math.max(0.78, Math.min(1.08, 1 - (1 - cosDPhi) * 1.35));
       sy *= Math.max(0.82, 1 - (1 - cosDTheta) * 1.1);
     } else if (role === "snout_sub") {
       extraTx += -side * (1 - cosDPhi) * headRx * 0.08;
-      const asymK = side * sinYaw >= 0 ? 0.42 : 0.16;
-      const autoScale = 1 - side * sinYaw * asymK * amt - (1 - cosYaw) * 0.05 * amt;
+      const asymK = side * sinDPhi >= 0 ? 0.42 : 0.16;
+      const autoScale = 1 - side * sinDPhi * asymK - (1 - cosDPhi) * 0.05;
       sx *= Math.max(0.6, Math.min(1.14, autoScale));
     } else {
-      const asymK = side * sinYaw >= 0 ? 0.28 : 0.14;
-      const autoScale = 1 - side * sinYaw * asymK * amt - (1 - cosYaw) * 0.08 * amt;
+      const asymK = side * sinDPhi >= 0 ? 0.28 : 0.14;
+      const autoScale = 1 - side * sinDPhi * asymK - (1 - cosDPhi) * 0.08;
       sx *= Math.max(0.64, Math.min(1.16, autoScale));
-      skewY += -sinYaw * sinPitch * 1.8 * amt;
+      skewY += -sinDPhi * sinDTheta * 2.4;
     }
   }
   if (opts.foreshorten !== void 0 && !isNaN(opts.foreshorten) && opts.foreshorten !== 0) {
@@ -960,7 +1421,8 @@ var POSE_NUMERIC_KEYS = [
   "headRoll",
   "headX",
   "headY",
-  "headZ"
+  "headZ",
+  "facingYaw"
 ];
 var SMOOTH_EXPR_NUMERIC_KEYS = [
   "eyeX",
@@ -1083,6 +1545,31 @@ function stepSmoothedPose(state, target, dtSec, smoothingMult = 1) {
 }
 
 // web/src/overlay/accessories.ts
+function clampUnit(v) {
+  if (!isFinite(v) || isNaN(v)) return 0;
+  return Math.max(-1, Math.min(1, v));
+}
+function classifyAccessory25D(opts) {
+  const tok = `${opts.file || ""} ${opts.name || ""} ${opts.id || ""}`.replace(/[_.-]+/g, " ").toLowerCase();
+  if (opts.isBodyTarget) {
+    const sideOffset2 = clampUnit((opts.finalX - opts.bodyCenterCx) / Math.max(40, opts.bodyRx));
+    const partRole = opts.order === "back" || /\b(cape|cloak|wing|wings|backpack|tail)\b/.test(tok) ? "body_back" : "body_front";
+    return { partRole, sideOffset: sideOffset2, vertOffset: 0, bilateralWide: false };
+  }
+  const sideOffset = clampUnit((opts.finalX - opts.headCenterCx) / Math.max(20, opts.headRx));
+  const vertOffset = clampUnit((opts.finalY - opts.headCenterCy) / Math.max(25, opts.headRy));
+  if (opts.order === "back") {
+    return { partRole: "back_hair", sideOffset, vertOffset, bilateralWide: false };
+  }
+  if (/\b(sunglasses|glasses|shades|goggles|visor|mask|mustache|moustache|beard|monocle)\b/.test(tok)) {
+    const bilateralWide = Math.abs(sideOffset) < 0.25 && !/\bmonocle\b/.test(tok);
+    return { partRole: "face_feature", sideOffset, vertOffset, bilateralWide };
+  }
+  if (/\b(ears?|horns?|antenna?e?|hat|cap|beanie|crown|tiara|halo|bow|headphones?)\b/.test(tok) && vertOffset < -0.15) {
+    return { partRole: "hair_crown", sideOffset, vertOffset, bilateralWide: false };
+  }
+  return { partRole: "face_feature", sideOffset, vertOffset, bilateralWide: false };
+}
 function buildAccessoryTransform(acc, anchor) {
   const finalX = anchor.x + (acc.x || 0);
   const finalY = anchor.y + (acc.y || 0);
@@ -1090,6 +1577,28 @@ function buildAccessoryTransform(acc, anchor) {
   const sx = acc.scaleX !== void 0 ? acc.scaleX : 1;
   const sy = acc.scaleY !== void 0 ? acc.scaleY : 1;
   return `translate(${finalX}, ${finalY}) rotate(${rot}) scale(${sx}, ${sy})`;
+}
+function buildAccessoryTransform25D(acc, anchor, p25) {
+  if (!p25) {
+    return buildAccessoryTransform(acc, anchor);
+  }
+  const finalX = anchor.x + (acc.x || 0) + (p25.extraTx || 0);
+  const finalY = anchor.y + (acc.y || 0) + (p25.extraTy || 0);
+  const rot = acc.rotation || 0;
+  const accSx = acc.scaleX !== void 0 ? acc.scaleX : 1;
+  const accSy = acc.scaleY !== void 0 ? acc.scaleY : 1;
+  const parts = [`translate(${finalX.toFixed(2)}, ${finalY.toFixed(2)})`];
+  if (Math.abs(p25.skewX || 0) > 0.01) {
+    parts.push(`skewX(${p25.skewX.toFixed(2)})`);
+  }
+  if (Math.abs(p25.skewY || 0) > 0.01) {
+    parts.push(`skewY(${p25.skewY.toFixed(2)})`);
+  }
+  if (Math.abs((p25.sx ?? 1) - 1) > 1e-4 || Math.abs((p25.sy ?? 1) - 1) > 1e-4) {
+    parts.push(`scale(${p25.sx.toFixed(4)}, ${p25.sy.toFixed(4)})`);
+  }
+  parts.push(`rotate(${rot}) scale(${accSx}, ${accSy})`);
+  return parts.join(" ");
 }
 function isAccessoryVisible(acc, activeExpressions = {}) {
   if (!acc.enabled) return false;
@@ -1136,6 +1645,7 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
   let sphericalEyeR = null;
   let activeAvatarIsMechanical = false;
   let activeAvatarForceSpherical = false;
+  let activeGeoProfile = null;
   let activeExpressions = {};
   let activeAccessories = [];
   const accessorySVGCache = /* @__PURE__ */ new Map();
@@ -1179,6 +1689,10 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
       perspSkewOverride.amount = t.perspectiveSkewAmount;
       latestParams.perspectiveSkewAmount = t.perspectiveSkewAmount;
     }
+    if (typeof t.facingYaw === "number" && !isNaN(t.facingYaw)) {
+      perspSkewOverride.facingYaw = t.facingYaw;
+      latestParams.facingYaw = t.facingYaw;
+    }
     if (typeof t.physicsEnabled === "boolean") {
       latestParams.physicsEnabled = t.physicsEnabled;
     }
@@ -1211,6 +1725,10 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
         perspSkewOverride.amount = parsed.amount;
         latestParams.perspectiveSkewAmount = parsed.amount;
       }
+      if (typeof parsed.facingYaw === "number" && !isNaN(parsed.facingYaw)) {
+        perspSkewOverride.facingYaw = parsed.facingYaw;
+        latestParams.facingYaw = parsed.facingYaw;
+      }
     }
   } catch {
   }
@@ -1237,6 +1755,10 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
         if (typeof parsed.amount === "number" && !isNaN(parsed.amount)) {
           perspSkewOverride.amount = parsed.amount;
           latestParams.perspectiveSkewAmount = parsed.amount;
+        }
+        if (typeof parsed.facingYaw === "number" && !isNaN(parsed.facingYaw)) {
+          perspSkewOverride.facingYaw = parsed.facingYaw;
+          latestParams.facingYaw = parsed.facingYaw;
         }
         if (parsed.previewAt && Date.now() - parsed.previewAt < 1500 && perspSkewOverride.enabled) {
           const now = performance.now();
@@ -1495,6 +2017,7 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
       activeRigBindings,
       computeTargetAnchorCenter(svg, svg)
     );
+    activeGeoProfile = geoProfile;
     activeAvatarIsMechanical = geoProfile.isMechanical;
     activeAvatarForceSpherical = geoProfile.forceSpherical;
     console.log(`[SVGTuber] Bound ${activeRigBindings.length} elements to rig directives.`);
@@ -2129,6 +2652,9 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
       accGroup.style.display = isAccessoryVisible(acc, activeExpressions) ? "" : "none";
       scanAndBindAccessoryDirectives(accGroup);
     }
+    if (latestParams) {
+      applyRigTransforms(performance.now());
+    }
   }
   const DEFAULT_PARAM_FALLBACKS = {
     mouththreshold: 0.08,
@@ -2189,29 +2715,41 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
         }
       }
     }
-    if (!latestParams || activeRigBindings.length === 0) return;
+    if (!latestParams || activeRigBindings.length === 0 && activeAccessories.length === 0) return;
     const dt = lastTransformTime ? Math.min(0.05, Math.max(1e-3, (now - lastTransformTime) / 1e3)) : 1 / 60;
     lastTransformTime = now;
+    if (perspSkewOverride.facingYaw !== void 0) {
+      latestParams.facingYaw = perspSkewOverride.facingYaw;
+    }
     const poseSmoothMult = typeof latestParams.poseSmoothing === "number" && !isNaN(latestParams.poseSmoothing) && latestParams.poseSmoothing > 0 ? latestParams.poseSmoothing : 1;
     const p = isFreezeMode ? latestParams : stepSmoothedPose(smoothedPoseState, latestParams, dt, poseSmoothMult);
     renderedParams = p;
-    let headYaw = p.headYaw || 0;
-    let headPitch = p.headPitch || 0;
-    const headRoll = p.headRoll || 0;
-    const audioVol = parseFloat(String(p.audioVolume || 0));
     const isPerspEnabled = perspSkewOverride.enabled !== void 0 ? perspSkewOverride.enabled : p.perspectiveSkewEnabled !== void 0 ? Boolean(p.perspectiveSkewEnabled) : true;
     let globalPerspAmount = 0;
-    if (!isFreezeMode && isPerspEnabled && (!activeAvatarIsMechanical || activeAvatarForceSpherical)) {
+    if (!isFreezeMode && isPerspEnabled) {
       const rawAmt = perspSkewOverride.amount !== void 0 ? perspSkewOverride.amount : p.perspectiveSkewAmount !== void 0 ? parseFloat(String(p.perspectiveSkewAmount)) : 1;
       globalPerspAmount = isNaN(rawAmt) ? 1 : Math.max(0, rawAmt);
     }
-    if (!isFreezeMode && globalPerspAmount > 0 && now < perspPreviewUntil && Math.abs(headYaw) < 5) {
+    const rawFacingYaw = p.facingYaw !== void 0 ? parseFloat(String(p.facingYaw)) : 0;
+    const facingYaw = isPerspEnabled && !isNaN(rawFacingYaw) ? Math.max(-35, Math.min(35, rawFacingYaw)) : 0;
+    const trackedHeadYaw = p.headYaw || 0;
+    let perspHeadYaw = isPerspEnabled ? softArcDeg(facingYaw, 35) + softArcDeg(trackedHeadYaw, 34) : trackedHeadYaw;
+    let headPitch = p.headPitch || 0;
+    const headRoll = p.headRoll || 0;
+    const audioVol = parseFloat(String(p.audioVolume || 0));
+    let previewDeltaYaw = 0;
+    if (!isFreezeMode && globalPerspAmount > 0 && now < perspPreviewUntil && Math.abs(trackedHeadYaw) < 5) {
       const elapsed = (now - perspPreviewStart) / 1e3;
       const remRatio = Math.min(1, (perspPreviewUntil - now) / 350);
-      headYaw = Math.sin(elapsed * Math.PI * 1.45) * 24 * remRatio;
+      previewDeltaYaw = Math.sin(elapsed * Math.PI * 1.45) * 22 * remRatio;
+      perspHeadYaw = facingYaw + previewDeltaYaw;
       headPitch = -Math.sin(elapsed * Math.PI * 1.15) * 10 * remRatio;
     }
-    const rawDeltaYaw = hasPrevPose ? headYaw - prevHeadYaw : 0;
+    const liveYaw = trackedHeadYaw + previewDeltaYaw;
+    const followHeadYaw = liveYaw + facingYaw * 0.22;
+    const springYaw = liveYaw + facingYaw * 0.35;
+    const bodyYaw = facingYaw * 0.78 + liveYaw * 0.22;
+    const rawDeltaYaw = hasPrevPose ? springYaw - prevHeadYaw : 0;
     const rawDeltaPitch = hasPrevPose ? headPitch - prevHeadPitch : 0;
     const rawDeltaRoll = hasPrevPose ? headRoll - prevHeadRoll : 0;
     const maxStepDeg = 220 * dt;
@@ -2220,12 +2758,17 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
     const deltaRoll = Math.max(-maxStepDeg, Math.min(maxStepDeg, rawDeltaRoll));
     const deltaVol = hasPrevPose ? Math.min(0.35, Math.max(0, audioVol - prevAudioVol)) : 0;
     hasPrevPose = true;
-    prevHeadYaw = headYaw;
+    prevHeadYaw = springYaw;
     prevHeadPitch = headPitch;
     prevHeadRoll = headRoll;
     prevAudioVol = audioVol;
-    const arcYaw = softArcDeg(headYaw, 38);
+    const arcYaw = softArcDeg(followHeadYaw, 38);
     const arcPitch = softArcDeg(headPitch, 32);
+    const dPhiVis = softArcDeg(softArcDeg(perspHeadYaw, 38) * 0.78 * globalPerspAmount, 38) * Math.PI / 180;
+    const sinDPhiVis = Math.sin(dPhiVis);
+    const visorClipShapes = container.querySelectorAll(
+      "#svgtuber_visor_clip_shape, .svgtuber-visor-clip-shape"
+    );
     let globalPhysicsMult = 1;
     if (isFreezeMode || p.physicsEnabled === false) {
       globalPhysicsMult = 0;
@@ -2287,8 +2830,10 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
               const ky = params.skewy ? parseFloat(params.skewy) : void 0;
               if (fore !== void 0 || persp !== void 0 || kx !== void 0 || ky !== void 0) {
                 const p25 = compute25DPerspective({
-                  headYaw,
+                  headYaw: perspHeadYaw,
                   headPitch,
+                  directiveYaw: arcYaw,
+                  directivePitch: arcPitch,
                   sideOffset: b._sideOffset || 0,
                   partRole: b._partRole,
                   isHeadRoot: Boolean(b._isHeadRoot),
@@ -2320,8 +2865,10 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
               const ky = params.skewy ? parseFloat(params.skewy) : void 0;
               if (fore !== void 0 || persp !== void 0 || kx !== void 0 || ky !== void 0) {
                 const p25 = compute25DPerspective({
-                  headYaw,
+                  headYaw: perspHeadYaw,
                   headPitch,
+                  directiveYaw: arcYaw,
+                  directivePitch: arcPitch,
                   sideOffset: b._sideOffset || 0,
                   partRole: b._partRole,
                   isHeadRoot: false,
@@ -2341,7 +2888,7 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
             }
             case "skew": {
               const hasExplicitAxis = Boolean(params.x || params.y);
-              const rawX = params.x ? getParam(params.x, 0) : hasExplicitAxis ? 0 : headYaw / 25;
+              const rawX = params.x ? getParam(params.x, 0) : hasExplicitAxis ? 0 : perspHeadYaw / 25;
               const rawY = params.y ? getParam(params.y, 0) : hasExplicitAxis ? 0 : headPitch / 20;
               const px = params.x && params.x.toLowerCase() === "headyaw" ? rawX / 25 : rawX;
               const py = params.y && params.y.toLowerCase() === "headpitch" ? rawY / 20 : rawY;
@@ -2353,8 +2900,10 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
               const persp = params.persp ? parseFloat(params.persp) : void 0;
               if (fore !== void 0 || persp !== void 0) {
                 const p25 = compute25DPerspective({
-                  headYaw,
+                  headYaw: perspHeadYaw,
                   headPitch,
+                  directiveYaw: arcYaw,
+                  directivePitch: arcPitch,
                   sideOffset: b._sideOffset || 0,
                   isHeadRoot: Boolean(b._isHeadRoot),
                   amount: 0,
@@ -2636,14 +3185,27 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
             }
           }
         }
+        if (b._partRole === "mech_head_side") {
+          const sideVisible = globalPerspAmount > 0 && (b._sideOffset || 0) * sinDPhiVis < -4e-3;
+          el.style.display = sideVisible ? "inline" : "none";
+        }
         if (globalPerspAmount > 0 && b._partRole && b._partRole !== "other") {
           const p25 = compute25DPerspective({
-            headYaw,
+            headYaw: perspHeadYaw,
             headPitch,
+            directiveYaw: arcYaw,
+            directivePitch: arcPitch,
+            bodyYaw,
+            isMechanical: activeAvatarIsMechanical && !activeAvatarForceSpherical,
             sideOffset: b._sideOffset || 0,
             vertOffset: b._vertOffset || 0,
             headRx: b._headRx,
             headRy: b._headRy,
+            bodyRx: b._bodyRx,
+            followYaw: b._followYaw,
+            followPitch: b._followPitch,
+            mechSideMode: b._mechSideMode,
+            inVisor: Boolean(b._inVisor),
             partRole: b._partRole,
             isHeadRoot: Boolean(b._isHeadRoot),
             bilateralWide: Boolean(b._bilateralWide),
@@ -2732,14 +3294,8 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
           scaleCx = headRootBinding._scaleCx !== void 0 ? headRootBinding._scaleCx : headRootBinding.cx;
           scaleCy = headRootBinding._scaleCy !== void 0 ? headRootBinding._scaleCy : headRootBinding.cy;
           if (globalPerspAmount > 0) {
-            const dPhi = Math.max(
-              -0.62,
-              Math.min(0.62, softArcDeg(headYaw, 38) * 0.72 * globalPerspAmount * Math.PI / 180)
-            );
-            const dTheta = Math.max(
-              -0.5,
-              Math.min(0.5, softArcDeg(headPitch, 30) * 0.65 * globalPerspAmount * Math.PI / 180)
-            );
+            const dPhi = softArcDeg(softArcDeg(perspHeadYaw, 38) * 0.78 * globalPerspAmount, 38) * Math.PI / 180;
+            const dTheta = softArcDeg(softArcDeg(headPitch, 30) * 0.68 * globalPerspAmount, 30) * Math.PI / 180;
             tx += -Math.sin(dPhi) * (b._headRx || 120) * 0.12;
             ty += -Math.sin(dTheta) * (b._headRy || 145) * 0.1;
             sx *= 1 - (1 - Math.cos(dPhi)) * 0.14;
@@ -2804,14 +3360,87 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
         if (el.style.transform) el.style.transform = "";
         if (el.style.transformBox) el.style.transformBox = "";
         if (el.style.transformOrigin) el.style.transformOrigin = "";
+        const syncVisorClip = (shapeTransform) => {
+          if (visorClipShapes.length === 0 || b._partRole !== "mech_head_base") return;
+          visorClipShapes.forEach((clipShape) => {
+            const baseT = (clipShape.dataset?.baseTransform || "").trim();
+            const combined = shapeTransform && baseT ? `${shapeTransform} ${baseT}` : shapeTransform || baseT;
+            if (combined) {
+              clipShape.setAttribute("transform", combined);
+            } else {
+              clipShape.removeAttribute("transform");
+            }
+          });
+        };
         if (animParts.length > 0) {
           const animStr = animParts.join(" ");
-          el.setAttribute("transform", b.baseTransform ? `${b.baseTransform.trim()} ${animStr}` : animStr);
+          const finalTransform = b.baseTransform ? `${b.baseTransform.trim()} ${animStr}` : animStr;
+          el.setAttribute("transform", finalTransform);
+          syncVisorClip(finalTransform);
         } else {
           if (b.baseTransform) {
-            el.setAttribute("transform", b.baseTransform.trim());
+            const baseT = b.baseTransform.trim();
+            el.setAttribute("transform", baseT);
+            syncVisorClip(baseT);
           } else {
             el.removeAttribute("transform");
+            syncVisorClip("");
+          }
+        }
+      }
+    }
+    if (activeAccessories && activeAccessories.length > 0) {
+      const svg = container.querySelector("svg");
+      if (svg) {
+        const isMechAvatar = activeAvatarIsMechanical && !activeAvatarForceSpherical;
+        for (const acc of activeAccessories) {
+          if (!acc.enabled) continue;
+          const accNode = svg.querySelector(
+            `.svgtuber-accessory[data-accessory-id="${CSS.escape(acc.id)}"]`
+          );
+          if (!accNode) continue;
+          const anchor = {
+            x: parseFloat(accNode.dataset.anchorX || "0") || 0,
+            y: parseFloat(accNode.dataset.anchorY || "0") || 0
+          };
+          if (globalPerspAmount > 0 && !isFreezeMode && activeGeoProfile) {
+            const targetName = accNode.dataset.currentTarget || acc.target || "";
+            const isBodyTarget = /^(layer_body|body|body_group|torso)$/i.test(targetName.trim()) || Boolean(
+              bodyRootBinding?.el && bodyRootBinding.el.contains(accNode) && !(headRootBinding?.el && headRootBinding.el.contains(accNode))
+            );
+            const cls = classifyAccessory25D({
+              file: acc.file,
+              name: acc.name,
+              id: acc.id,
+              order: acc.order,
+              isBodyTarget,
+              finalX: anchor.x + (acc.x || 0),
+              finalY: anchor.y + (acc.y || 0),
+              headCenterCx: activeGeoProfile.headCenterCx,
+              headCenterCy: activeGeoProfile.headCenterCy,
+              headRx: activeGeoProfile.headRx,
+              headRy: activeGeoProfile.headRy,
+              bodyCenterCx: activeGeoProfile.bodyCenterCx,
+              bodyRx: activeGeoProfile.bodyRx
+            });
+            const p25 = compute25DPerspective({
+              headYaw: perspHeadYaw,
+              headPitch,
+              bodyYaw,
+              isMechanical: isMechAvatar,
+              sideOffset: cls.sideOffset,
+              vertOffset: cls.vertOffset,
+              headRx: activeGeoProfile.headRx,
+              headRy: activeGeoProfile.headRy,
+              bodyRx: activeGeoProfile.bodyRx,
+              partRole: cls.partRole,
+              bilateralWide: cls.bilateralWide,
+              inVisor: false,
+              amount: globalPerspAmount
+            });
+            accNode.setAttribute("transform", buildAccessoryTransform25D(acc, anchor, p25));
+          } else {
+            accNode.setAttribute("transform", buildAccessoryTransform(acc, anchor));
           }
         }
       }
@@ -3051,6 +3680,11 @@ function isAccessoryVisible(acc, activeExpressions = {}) {
             perspSkewOverride.amount = msg.perspectiveSkewAmount;
           } else if (perspSkewOverride.amount !== void 0) {
             msg.perspectiveSkewAmount = perspSkewOverride.amount;
+          }
+          if (typeof msg.facingYaw === "number" && !isNaN(msg.facingYaw)) {
+            perspSkewOverride.facingYaw = msg.facingYaw;
+          } else if (perspSkewOverride.facingYaw !== void 0) {
+            msg.facingYaw = perspSkewOverride.facingYaw;
           }
           latestParams = msg;
           window.latestParams = msg;

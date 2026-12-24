@@ -31,6 +31,7 @@ export interface TrackingConfig {
   depthZoomAmount?: number;
   perspectiveSkewEnabled?: boolean;
   perspectiveSkewAmount?: number;
+  facingYaw?: number;
   eyeGazeGain: number;
   gazeDeadzone?: number;
   browGain?: number;
@@ -89,6 +90,7 @@ export function createDefaultSettings(): SettingsPayload {
       depthZoomAmount: 0.25,
       perspectiveSkewEnabled: true,
       perspectiveSkewAmount: 1.0,
+      facingYaw: 0,
       eyeGazeGain: 1.0,
       browGain: 1.5,
       yawMultiplier: 1.0,

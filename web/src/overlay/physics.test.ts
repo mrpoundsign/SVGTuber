@@ -135,4 +135,46 @@ describe("Physics & Dynamics", () => {
     assert.ok(zeroCrossings <= 1, `Expected at most 1 cushioned zero-crossing (no waggle), got ${zeroCrossings}`);
     assert.ok(Math.abs(pos) < 0.02, `Expected spring to settle cleanly to 0, got ${pos}`);
   });
+
+  test("stepSmoothedPose smoothly eases facingYaw presets instead of snapping in 1 frame", () => {
+    const state = createSmoothedPoseState();
+    const baseFrame: ParamFrame = {
+      type: "param_frame",
+      t: 0,
+      present: true,
+      headYaw: 0,
+      headPitch: 0,
+      headRoll: 0,
+      headX: 0,
+      headY: 0,
+      headZ: 0,
+      eyeX: 0,
+      eyeY: 0,
+      blinkL: 0,
+      blinkR: 0,
+      mouthOpen: 0,
+      smile: 0,
+      browUp: 0,
+      facingYaw: 0,
+    };
+
+    const initOut = stepSmoothedPose(state, baseFrame, 1 / 60);
+    assert.equal(initOut.facingYaw, 0);
+
+    const targetFrame: ParamFrame = { ...baseFrame, t: 16, facingYaw: 22 };
+    const first = stepSmoothedPose(state, targetFrame, 1 / 60);
+    assert.ok(
+      (first.facingYaw || 0) > 0 && (first.facingYaw || 0) < 5,
+      `Expected gentle first-frame facingYaw ease from 0 toward 22, got ${first.facingYaw}`
+    );
+
+    let last = first.facingYaw || 0;
+    for (let i = 0; i < 60; i++) {
+      const f = stepSmoothedPose(state, targetFrame, 1 / 60);
+      assert.ok((f.facingYaw || 0) >= last - 1e-6, "Expected monotonic facingYaw approach");
+      assert.ok((f.facingYaw || 0) <= 22.0001, "Expected zero overshoot past 22 deg");
+      last = f.facingYaw || 0;
+    }
+    assert.ok(Math.abs(last - 22) < 0.05, `Expected facingYaw to converge to 22, got ${last}`);
+  });
 });

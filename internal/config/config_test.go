@@ -143,6 +143,7 @@ func TestConfig_AutoUpgrade(t *testing.T) {
 	}
 	optedOut := mgrReloaded.Get()
 	optedOut.Tracking.PerspectiveSkewEnabled = false
+	optedOut.Tracking.FacingYaw = -22.5
 	if err := mgrReloaded.Update(optedOut); err != nil {
 		t.Fatalf("Update failed: %v", err)
 	}
@@ -152,6 +153,32 @@ func TestConfig_AutoUpgrade(t *testing.T) {
 	}
 	if mgrOptOut.Get().Tracking.PerspectiveSkewEnabled {
 		t.Errorf("Expected explicit v3 PerspectiveSkewEnabled=false to persist across reloads")
+	}
+	if mgrOptOut.Get().Tracking.FacingYaw != -22.5 {
+		t.Errorf("Expected FacingYaw=-22.5 to persist across reloads, got %v", mgrOptOut.Get().Tracking.FacingYaw)
+	}
+
+	// Verify out-of-range FacingYaw values are clamped to [-35, 35] on update and reload
+	clampedHigh := mgrOptOut.Get()
+	clampedHigh.Tracking.FacingYaw = 99
+	if err := mgrOptOut.Update(clampedHigh); err != nil {
+		t.Fatalf("Update (high FacingYaw) failed: %v", err)
+	}
+	if got := mgrOptOut.Get().Tracking.FacingYaw; got != 35 {
+		t.Errorf("Expected FacingYaw clamped to 35, got %v", got)
+	}
+
+	clampedLow := mgrOptOut.Get()
+	clampedLow.Tracking.FacingYaw = -99
+	if err := mgrOptOut.Update(clampedLow); err != nil {
+		t.Fatalf("Update (low FacingYaw) failed: %v", err)
+	}
+	mgrClampReload, err := NewManager(cfgPath)
+	if err != nil {
+		t.Fatalf("Reloading clamped config failed: %v", err)
+	}
+	if got := mgrClampReload.Get().Tracking.FacingYaw; got != -35 {
+		t.Errorf("Expected FacingYaw clamped to -35 after reload, got %v", got)
 	}
 }
 

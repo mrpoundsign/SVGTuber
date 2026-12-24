@@ -90,8 +90,9 @@ type TrackingSettings struct {
 	PhysicsEnabled       bool               `json:"physicsEnabled"`       // Enable secondary spring physics and sway (default: true)
 	PhysicsAmount        float64            `json:"physicsAmount"`        // Multiplier on physics spring/sway displacement (default: 1.0)
 	DepthZoomAmount      float64            `json:"depthZoomAmount"`      // Head depth (headZ) lean-in/lean-back avatar zoom amount (default: 0.25)
-	PerspectiveSkewEnabled bool             `json:"perspectiveSkewEnabled"` // Enable 2.5D head perspective skew and foreshortening (default: false)
+	PerspectiveSkewEnabled bool             `json:"perspectiveSkewEnabled"` // Enable 2.5D head perspective skew and foreshortening (default: true)
 	PerspectiveSkewAmount  float64          `json:"perspectiveSkewAmount"`  // Intensity multiplier on 2.5D head perspective skew/scale (default: 1.0)
+	FacingYaw              float64          `json:"facingYaw"`              // Resting 2.5D facing yaw angle in degrees (-35 to +35, default: 0)
 	Calibration          CalibrationProfile `json:"calibration"`          // Persisted user face/glasses/setup calibration profile
 }
 
@@ -588,6 +589,7 @@ func (m *Manager) Update(newSettings Settings) error {
 	if newSettings.Tracking.GazeDeadzone <= 0 && m.settings.Tracking.GazeDeadzone > 0 {
 		newSettings.Tracking.GazeDeadzone = m.settings.Tracking.GazeDeadzone
 	}
+	newSettings.Tracking.FacingYaw = clampFacingYaw(newSettings.Tracking.FacingYaw)
 	m.settings = newSettings
 	m.mu.Unlock()
 
@@ -606,6 +608,16 @@ func (m *Manager) SetCalibration(cal CalibrationProfile) error {
 // ResetCalibration resets the CalibrationProfile to uncalibrated defaults and persists to disk.
 func (m *Manager) ResetCalibration() error {
 	return m.SetCalibration(DefaultCalibrationProfile())
+}
+
+func clampFacingYaw(v float64) float64 {
+	if v > 35.0 {
+		return 35.0
+	}
+	if v < -35.0 {
+		return -35.0
+	}
+	return v
 }
 
 func sanitizeCalibrationProfile(cal *CalibrationProfile) {
@@ -816,6 +828,7 @@ func (m *Manager) Load() error {
 	if s.Tracking.GazeDeadzone < 0 || (s.Tracking.GazeDeadzone == 0 && !strings.Contains(string(data), "gazeDeadzone")) {
 		s.Tracking.GazeDeadzone = 0.03
 	}
+	s.Tracking.FacingYaw = clampFacingYaw(s.Tracking.FacingYaw)
 	sanitizeCalibrationProfile(&s.Tracking.Calibration)
 
 	m.mu.Lock()
