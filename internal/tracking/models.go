@@ -85,6 +85,7 @@ type ParamFrame struct {
 	DepthZoomAmount        float64            `json:"depthZoomAmount"`
 	PerspectiveSkewEnabled bool               `json:"perspectiveSkewEnabled"`
 	PerspectiveSkewAmount  float64            `json:"perspectiveSkewAmount"`
+	FacingYaw              float64            `json:"facingYaw"`
 	IsSpeaking             bool               `json:"isSpeaking,omitempty"`
 	IsShouting       bool               `json:"isShouting,omitempty"`
 	IsLaughing       bool               `json:"isLaughing,omitempty"`

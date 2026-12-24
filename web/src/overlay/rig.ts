@@ -15,9 +15,19 @@ export type PartRole25D =
   | "face_dist"
   | "snout_sub"
   | "hair_front"
+  | "hair_crown"
   | "back_hair"
   | "outer_back_hair"
   | "neck"
+  | "body_root"
+  | "body_back"
+  | "body_arm"
+  | "body_front"
+  | "body_detail"
+  | "body_tail"
+  | "mech_head_base"
+  | "mech_head_side"
+  | "mech_ear"
   | "other";
 
 export interface RigBinding {
@@ -35,7 +45,15 @@ export interface RigBinding {
   _vertOffset?: number;
   _headRx?: number;
   _headRy?: number;
+  _headCenterCx?: number;
+  _headCenterCy?: number;
+  _bodyRx?: number;
   _scaleCx?: number;
+  _hingeX?: number;
+  _followYaw?: number;
+  _followPitch?: number;
+  _mechSideMode?: "hinged" | "prism";
+  _inVisor?: boolean;
   _isHeadRoot?: boolean;
   _isBodyRoot?: boolean;
   _isBackOfHead?: boolean;
@@ -238,10 +256,19 @@ export function findAnchorTarget(
 export interface Perspective25DOptions {
   headYaw: number;
   headPitch: number;
+  directiveYaw?: number;
+  directivePitch?: number;
+  bodyYaw?: number;
+  isMechanical?: boolean;
   sideOffset?: number;
   vertOffset?: number;
   headRx?: number;
   headRy?: number;
+  bodyRx?: number;
+  followYaw?: number;
+  followPitch?: number;
+  mechSideMode?: "hinged" | "prism";
+  inVisor?: boolean;
   partRole?: PartRole25D;
   isHeadRoot?: boolean;
   bilateralWide?: boolean;
@@ -251,6 +278,28 @@ export interface Perspective25DOptions {
   persp?: number;
   skewXDeg?: number;
   skewYDeg?: number;
+}
+
+/**
+ * Exact 3D rotation R_x(dTheta) * R_y(dPhi) of a normalized ellipsoid surface point (x0, y0, z0).
+ * Produces natural curved eye-lines on diagonal pitch+yaw turns and consistent depth/tangent scaling.
+ */
+export function project3DEllipsoid(
+  x0: number,
+  y0: number,
+  z0: number,
+  dPhi: number,
+  dTheta: number
+): { x1: number; y1: number; z1: number; zY: number } {
+  const cosP = Math.cos(dPhi);
+  const sinP = Math.sin(dPhi);
+  const cosT = Math.cos(dTheta);
+  const sinT = Math.sin(dTheta);
+  const x1 = x0 * cosP + z0 * sinP;
+  const zY = -x0 * sinP + z0 * cosP;
+  const y1 = y0 * cosT + zY * sinT;
+  const z1 = -y0 * sinT + zY * cosT;
+  return { x1, y1, z1, zY };
 }
 
 export interface Perspective25DResult {
@@ -363,6 +412,10 @@ export interface AvatarGeometryProfile {
   forceSpherical: boolean;
   headRx: number;
   headRy: number;
+  headCenterCx: number;
+  headCenterCy: number;
+  bodyCenterCx: number;
+  bodyRx: number;
 }
 
 function tokenizeMeta(raw: string): string {
@@ -406,6 +459,20 @@ export function classifyRigBindings25D(
   bindings: RigBinding[],
   fallbackCenter?: { x: number; y: number }
 ): AvatarGeometryProfile {
+  // Unwrap any stale auto-generated 2.5D clip wrappers so hot-reloads never nest <g> wrappers.
+  if (typeof svg.querySelectorAll === "function") {
+    for (const cls of ["svgtuber-25d-clip-wrap", "svgtuber-head-clip-wrap", "svgtuber-visor-clip-wrap"]) {
+      svg.querySelectorAll<SVGGElement>(`.${cls}`).forEach((wrap) => {
+        const parent = wrap.parentNode;
+        if (!parent) return;
+        while (wrap.firstChild) {
+          parent.insertBefore(wrap.firstChild, wrap);
+        }
+        parent.removeChild(wrap);
+      });
+    }
+  }
+
   let headCenterCx = 0;
   let headCenterCy = 0;
   let headHalfWidth = 120;
@@ -576,9 +643,120 @@ export function classifyRigBindings25D(
         lowerLabel.startsWith("body_group"));
   }
 
+  let bodyCenterCx = headCenterCx;
+  let bodyHalfWidth = Math.max(120, headHalfWidth * 1.45);
+  let torsoEl: SVGGraphicsElement | null = null;
+  const bodyBinding = bindings.find((b) => b._isBodyRoot);
+  const bodyNode = bodyBinding?.el || findAnchorTarget(svg, "layer_body", bindings);
+  if (bodyNode && bodyNode !== (svg as any)) {
+    try {
+      torsoEl = bodyNode.querySelector<SVGGraphicsElement>("#Body, #body, #torso") || bodyNode;
+      const bb = torsoEl.getBBox();
+      if (bb && bb.width > 0) {
+        bodyCenterCx = bb.x + bb.width / 2;
+        bodyHalfWidth = Math.max(60, bb.width / 2);
+      }
+      // Auto-bind unrigged chest plates, sweater ribs, armor plates, back hoods, and shoulder spots
+      // inside Body_Group so they wrap smoothly across the rounded torso surface while staying welded inside Body_Group.
+      if (bodyNode.children) {
+        Array.from(bodyNode.children).forEach((child) => {
+          const gChild = child as SVGGraphicsElement;
+          if (!gChild || gChild === torsoEl || gChild.classList?.contains("svgtuber-accessory")) return;
+          if (bindings.some((ex) => ex.el === gChild || ex.el.contains(gChild) || gChild.contains(ex.el))) return;
+          const rawMeta = `${gChild.id || ""} ${gChild.getAttribute("inkscape:label") || ""} ${gChild.getAttribute("data-name") || ""}`;
+          const tok = tokenizeMeta(rawMeta.toLowerCase());
+          if (/\b(neck|arms?)\b/.test(tok)) return;
+          pushAutoBinding(gChild, rawMeta || "body_detail");
+        });
+      }
+    } catch {}
+  }
+
+  const isMech = mechInfo.isMechanical && !mechInfo.forceSpherical;
+  let visorEl: SVGGraphicsElement | null = null;
+  let visorBBox: BoundingBox | null = null;
+  if (isMech && headNode && headNode !== (svg as any)) {
+    if (skullBaseEl && skullBaseEl !== headNode) {
+      try {
+        visorEl = skullBaseEl.querySelector<SVGGraphicsElement>(
+          '[id*="Visor_Glass" i], [id*="Visor_Screen" i], [data-name*="Visor_Glass" i], [data-name*="Visor_Screen" i]'
+        );
+        if (visorEl && typeof visorEl.getBBox === "function") {
+          const vb = visorEl.getBBox();
+          if (vb && vb.width > 0 && vb.height > 0) {
+            visorBBox = { x: vb.x, y: vb.y, width: vb.width, height: vb.height };
+          }
+        }
+      } catch {}
+    }
+    if (skullBaseEl && skullBaseEl !== headNode && !bindings.some((ex) => ex.el === skullBaseEl)) {
+      pushAutoBinding(skullBaseEl, skullBaseEl.id || "Head_Base_Group");
+    }
+    const existingLeftSide = headNode.querySelector<SVGGraphicsElement>(
+      '[id*="Head_Side_Left" i], [data-name*="Head_Side_Left" i], [inkscape\\:label*="Head_Side_Left" i]'
+    );
+    const existingRightSide = headNode.querySelector<SVGGraphicsElement>(
+      '[id*="Head_Side_Right" i], [data-name*="Head_Side_Right" i], [inkscape\\:label*="Head_Side_Right" i]'
+    );
+    if (existingLeftSide) pushAutoBinding(existingLeftSide, "Head_Side_Left_Group");
+    if (existingRightSide) pushAutoBinding(existingRightSide, "Head_Side_Right_Group");
+
+    // Auto-synthesize hidden 90-degree 3D head side panels behind Head_Base_Group for any robot SVG
+    // that doesn't already define explicit Head_Side_Left / Head_Side_Right elements.
+    if ((!existingLeftSide || !existingRightSide) && skullBaseEl && skullBaseEl !== headNode) {
+      const doc = svg.ownerDocument || (typeof document !== "undefined" ? document : null);
+      const headShape =
+        skullBaseEl.querySelector<SVGGraphicsElement>("#Head, #head, path, rect, polygon") ||
+        (skullBaseEl.tagName?.toLowerCase() !== "g" ? skullBaseEl : null);
+      if (doc && typeof doc.createElementNS === "function" && headShape) {
+        const makeSidePanel = (sideId: string, sideSign: -1 | 1) => {
+          const g = doc.createElementNS("http://www.w3.org/2000/svg", "g") as SVGGraphicsElement;
+          g.setAttribute("id", sideId);
+          g.setAttribute("style", "display: none;");
+          const clone = headShape.cloneNode(true) as SVGGraphicsElement;
+          clone.removeAttribute("id");
+          clone.setAttribute("fill", "#1e293b");
+          clone.setAttribute("stroke", "#0f172a");
+          clone.setAttribute("filter", "none");
+          g.appendChild(clone);
+          const firstEar = headNode.querySelector<SVGGraphicsElement>('[id*="Ear_" i], [id*="ear_" i]');
+          headNode.insertBefore(g, firstEar || skullBaseEl);
+          const hb = skullBaseEl!.getBBox();
+          bindings.push({
+            el: g,
+            id: sideId,
+            label: sideId,
+            cx: hb && hb.width > 0 ? hb.x + hb.width / 2 : headCenterCx,
+            cy: hb && hb.height > 0 ? hb.y + hb.height / 2 : headCenterCy,
+            bbox: hb && hb.width > 0 ? { x: hb.x, y: hb.y, width: hb.width, height: hb.height } : undefined,
+            baseTransform: "",
+            directives: [],
+            _sideOffset: sideSign,
+            _partRole: "mech_head_side",
+            _mechSideMode: "prism",
+            _scaleCx: headCenterCx,
+            _scaleCy: headCenterCy,
+            _headCenterCx: headCenterCx,
+            _headCenterCy: headCenterCy,
+            _headRx: headHalfWidth,
+            _headRy: headHalfHeight,
+          });
+        };
+        try {
+          if (!existingLeftSide) makeSidePanel("Head_Side_Left_Group", -1);
+          if (!existingRightSide) makeSidePanel("Head_Side_Right_Group", 1);
+        } catch {}
+      }
+    }
+  }
+
   const initialCount = bindings.length;
   for (let idx = 0; idx < initialCount; idx++) {
     const b = bindings[idx];
+    if (b.isAccessoryBinding) {
+      b._partRole = "other";
+      continue;
+    }
     let localCx = b.cx;
     let localCy = b.cy;
     if (b.bbox && b.bbox.width > 0) {
@@ -605,6 +783,22 @@ export function classifyRigBindings25D(
     b._mirrorSign = mirrorSign;
     b._headRx = headHalfWidth;
     b._headRy = headHalfHeight;
+    b._headCenterCx = headCenterCx;
+    b._headCenterCy = headCenterCy;
+
+    // Extract explicit [Follow] yaw/pitch parameters so 2.5D projection can avoid double-dipping.
+    b._followYaw = undefined;
+    b._followPitch = undefined;
+    for (const d of b.directives) {
+      const dt = (d.type || (d as any).Type || d.name || "").toLowerCase().trim();
+      if (dt === "follow") {
+        const dp = d.params || (d as any).Params || {};
+        const fy = parseFloat(dp.yaw || "0");
+        const fp = parseFloat(dp.pitch || "0");
+        if (!isNaN(fy)) b._followYaw = (b._followYaw || 0) + fy;
+        if (!isNaN(fp)) b._followPitch = (b._followPitch || 0) + fp;
+      }
+    }
 
     if (b._isHeadRoot) {
       b._partRole = "head_root";
@@ -634,19 +828,86 @@ export function classifyRigBindings25D(
     const inHead = Boolean(headNode && headNode !== (svg as any) && headNode.contains(b.el));
     if (!inHead) {
       const extTok = tokenizeMeta(`${(b.id || "").toLowerCase()} ${(b.label || "").toLowerCase()}`);
+      b._bodyRx = bodyHalfWidth;
+      if (b._isBodyRoot) {
+        b._partRole = "body_root";
+        b._scaleCx = bodyCenterCx;
+        b._sideOffset = 0;
+        continue;
+      }
+
+      // Guard nested descendants inside Body_Group (e.g. Drawstring_Left_2, Neck_Ring_1..5_Group)
+      // so they inherit their parent group's 2.5D transform instead of double-transforming.
+      if (bodyNode && bodyNode !== (svg as any) && bodyNode.contains(b.el)) {
+        const bodyIntermediateAncestors = bindings.filter(
+          (pb) =>
+            pb !== b &&
+            !pb._isBodyRoot &&
+            Boolean(bodyNode.contains(pb.el)) &&
+            Boolean(pb.el && typeof pb.el.contains === "function" && pb.el.contains(b.el))
+        );
+        if (bodyIntermediateAncestors.length > 0) {
+          b._partRole = "other";
+          continue;
+        }
+      }
+
+      const isBehindTorso = Boolean(
+        bodyNode &&
+          bodyNode !== (svg as any) &&
+          torsoEl &&
+          torsoEl !== bodyNode &&
+          torsoEl !== b.el &&
+          bodyNode.contains(b.el) &&
+          typeof b.el.compareDocumentPosition === "function" &&
+          (b.el.compareDocumentPosition(torsoEl) & 4) !== 0
+      );
+      const hasSwayExt = b.directives.some((d) => {
+        const t = (d.type || (d as any).Type || d.name || "").toLowerCase().trim();
+        return t === "sway";
+      });
+
       if (/\b(back\s+hair|hair\s+back)\b/.test(extTok)) {
         b._partRole = "outer_back_hair";
         b._isBackOfHead = true;
         b._scaleCx = headCenterCx;
         b._scaleCy = b.bbox && b.bbox.height > 0 ? b.bbox.y : b.cy;
+      } else if (/\bneck\b/.test(extTok) && !/\b(collar|necklace|tie|scarf)\b/.test(extTok)) {
+        if (!isMech && !/\b(ring|pistons?|accessory)\b/.test(extTok)) {
+          b._partRole = "neck";
+          b._headSocketY = headTopY + headHeight * 0.85;
+          b._scaleCy = b.bbox && b.bbox.height > 0 ? b.bbox.y + b.bbox.height : b.cy;
+        } else {
+          // Keep mechanical necks, pistons, and neck rings rigid ("other") — never fall through to body_detail.
+          b._partRole = "other";
+        }
+      } else if (/\btail\b/.test(extTok)) {
+        b._partRole = "body_tail";
+        b._sideOffset = Math.max(-1, Math.min(1, (localCx - bodyCenterCx) / bodyHalfWidth));
+      } else if (/\b(arms?|hands?|paws?|sleeves?|claws?)\b/.test(extTok)) {
+        b._partRole = "body_arm";
+        b._sideOffset = Math.max(-1, Math.min(1, (localCx - bodyCenterCx) / bodyHalfWidth));
+        // Keep scale pivot aligned with [Sway] rotation pivot when present so the shoulder joint stays welded;
+        // otherwise anchor foreshortening at the inner shoulder attachment edge.
+        if (hasSwayExt) {
+          b._scaleCx = b.cx;
+          b._scaleCy = b.cy;
+        } else if (b.bbox && b.bbox.width > 0) {
+          b._scaleCx = b._sideOffset < 0 ? b.bbox.x + b.bbox.width : b.bbox.x;
+          b._scaleCy = b.bbox.y;
+        }
       } else if (
-        (!mechInfo.isMechanical || mechInfo.forceSpherical) &&
-        /\bneck\b/.test(extTok) &&
-        !/\b(ring|pistons?|collar|necklace|accessory|tie|scarf)\b/.test(extTok)
+        /\b(hood\s+back|back\s+hood|cape|cloak|wing|wings|backpack)\b/.test(extTok) ||
+        (isBehindTorso && !/\b(collar|chest|pebble|prop|badge|tie|scarf|necklace|bell|core)\b/.test(extTok))
       ) {
-        b._partRole = "neck";
-        b._headSocketY = headTopY + headHeight * 0.85;
-        b._scaleCy = b.bbox && b.bbox.height > 0 ? b.bbox.y + b.bbox.height : b.cy;
+        b._partRole = "body_back";
+        b._sideOffset = Math.max(-1, Math.min(1, (localCx - bodyCenterCx) / bodyHalfWidth));
+      } else if (/\b(collar|chest|pebble|prop|badge|tie|scarf|necklace|bell|core)\b/.test(extTok)) {
+        b._partRole = "body_front";
+        b._sideOffset = Math.max(-1, Math.min(1, (localCx - bodyCenterCx) / bodyHalfWidth));
+      } else if (bodyNode && bodyNode !== (svg as any) && bodyNode.contains(b.el)) {
+        b._partRole = "body_detail";
+        b._sideOffset = Math.max(-1, Math.min(1, (localCx - bodyCenterCx) / bodyHalfWidth));
       } else {
         b._partRole = "other";
       }
@@ -705,7 +966,26 @@ export function classifyRigBindings25D(
     const isMouth = /\b(mouth|lips?)\b/.test(tokCombined);
     const isFloatingAmbient = /\b(sparkle|aura|halo)\b/.test(tokCombined);
 
-    if (isBackHair) {
+    if (isMech && skullBaseEl && b.el === skullBaseEl) {
+      b._partRole = "mech_head_base";
+      b._scaleCx = headCenterCx;
+      b._scaleCy = headCenterCy;
+      b._sideOffset = 0;
+    } else if (isMech && /\bhead\s+side\s+(left|right)\b/.test(tokCombined)) {
+      const sideSign: -1 | 1 = /\bleft\b/.test(tokCombined) ? -1 : 1;
+      b._partRole = "mech_head_side";
+      b._sideOffset = sideSign;
+      if (b.el.getAttribute?.("data-hinge") === "vertical") {
+        b._mechSideMode = "hinged";
+        b._hingeX = headCenterCx + sideSign * headHalfWidth;
+        b._scaleCx = b._hingeX;
+        b._scaleCy = headCenterCy;
+      } else {
+        b._mechSideMode = "prism";
+        b._scaleCx = headCenterCx;
+        b._scaleCy = headCenterCy;
+      }
+    } else if (isBackHair) {
       // Back hair behind the skull counter-shifts opposite to front facial features for 3D cranial volume.
       b._partRole = "back_hair";
       b._isBackOfHead = true;
@@ -749,11 +1029,18 @@ export function classifyRigBindings25D(
         } catch {}
       });
     } else if (isFrontHair || (isHairLike && !isSideHair && !isCrownHornOrTuft && Math.abs(b._sideOffset || 0) < 0.38)) {
-      b._partRole = "hair_front";
+      const isWideHairDome = Boolean(b.bbox && b.bbox.width > headHalfWidth * 1.65 && Math.abs(b._sideOffset || 0) < 0.25);
+      const isBangName = /\b(forelock|bangs?)\b/.test(tokCombined);
+      if (/\bcrown\b/.test(tokCombined) || (!isBangName && isWideHairDome)) {
+        b._partRole = "hair_crown";
+        b._scaleCx = headCenterCx;
+      } else {
+        b._partRole = "hair_front";
+      }
     } else if (isSideHair) {
       b._partRole = "side_hair";
     } else if (isAnatomicalEar) {
-      b._partRole = "ear";
+      b._partRole = isMech ? "mech_ear" : "ear";
     } else if (hasSway || isCrownHornOrTuft) {
       b._partRole = "ear_or_horn";
     } else if (isMouth) {
@@ -761,6 +1048,138 @@ export function classifyRigBindings25D(
     } else {
       b._partRole = "face_feature";
     }
+
+    if (
+      isMech &&
+      visorBBox &&
+      (b._partRole === "face_feature" || b._partRole === "face_mouth" || b._partRole === "face_dist")
+    ) {
+      const margin = 8;
+      if (
+        headSpaceCx >= visorBBox.x - margin &&
+        headSpaceCx <= visorBBox.x + visorBBox.width + margin &&
+        headSpaceCy >= visorBBox.y - margin &&
+        headSpaceCy <= visorBBox.y + visorBBox.height + margin
+      ) {
+        b._inVisor = true;
+      }
+    }
+  }
+
+  // Auto-generate dynamic <clipPath> wrappers so torso decals, cheek blush, and robot visor
+  // elements stay cleanly bounded inside their parent silhouette or screen frame.
+  const doc = svg.ownerDocument || (typeof document !== "undefined" ? document : null);
+  if (doc && typeof doc.createElementNS === "function" && typeof svg.querySelector === "function") {
+    const svgNs = "http://www.w3.org/2000/svg";
+    const ensureDefs = () => {
+      let defs = svg.querySelector("defs");
+      if (!defs && typeof svg.insertBefore === "function") {
+        defs = doc.createElementNS(svgNs, "defs");
+        svg.insertBefore(defs, svg.firstChild);
+      }
+      return defs;
+    };
+    const collectClipTransform = (shape: SVGGraphicsElement, stopAt: SVGGraphicsElement): string => {
+      const parts: string[] = [];
+      let cur: Element | null = shape;
+      while (cur) {
+        const t = (cur.getAttribute?.("transform") || "").trim();
+        if (t) parts.unshift(t);
+        if (cur === stopAt) break;
+        cur = cur.parentElement || (cur.parentNode as Element | null);
+      }
+      return parts.join(" ");
+    };
+    const buildClipPath = (clipId: string, sourceEl: SVGGraphicsElement, shapeId?: string) => {
+      const defs = ensureDefs();
+      if (!defs) return false;
+      defs.querySelector?.(`#${clipId}`)?.remove();
+      // Never place <g> inside <clipPath>: SVG spec forbids <g> as a clipPath child,
+      // causing Chromium to collapse the clip region to 0x0 and hide all clipped features.
+      const isGroup = sourceEl.tagName?.toLowerCase() === "g";
+      const shapes: SVGGraphicsElement[] = isGroup
+        ? typeof sourceEl.querySelectorAll === "function"
+          ? Array.from(
+              sourceEl.querySelectorAll<SVGGraphicsElement>("path, rect, circle, ellipse, polygon, polyline")
+            )
+          : []
+        : [sourceEl];
+      if (shapes.length === 0) return false;
+      const clipEl = doc.createElementNS(svgNs, "clipPath");
+      clipEl.setAttribute("id", clipId);
+      clipEl.setAttribute("clipPathUnits", "userSpaceOnUse");
+      shapes.forEach((shape, idx) => {
+        const clone = shape.cloneNode(true) as SVGGraphicsElement;
+        clone.removeAttribute("id");
+        clone.removeAttribute("filter");
+        clone.removeAttribute("style");
+        clone.removeAttribute("opacity");
+        clone.removeAttribute("class");
+        const composedTransform = collectClipTransform(shape, sourceEl);
+        if (composedTransform) {
+          clone.setAttribute("transform", composedTransform);
+        } else {
+          clone.removeAttribute("transform");
+        }
+        if (shapeId) {
+          clone.setAttribute("class", "svgtuber-visor-clip-shape");
+          if (idx === 0) {
+            clone.setAttribute("id", shapeId);
+          }
+          if (clone.dataset) {
+            clone.dataset.baseTransform = composedTransform;
+          }
+        }
+        clipEl.appendChild(clone);
+      });
+      defs.appendChild(clipEl);
+      return true;
+    };
+    const wrapWithClip = (el: SVGGraphicsElement, clipId: string, className: string) => {
+      const parent = el.parentNode as Element | null;
+      if (!parent || parent.classList?.contains(className)) return;
+      const wrap = doc.createElementNS(svgNs, "g");
+      wrap.setAttribute("class", className);
+      wrap.setAttribute("clip-path", `url(#${clipId})`);
+      parent.insertBefore(wrap, el);
+      wrap.appendChild(el);
+    };
+
+    try {
+      if (torsoEl && bodyNode && torsoEl !== bodyNode) {
+        const detailTargets = bindings.filter(
+          (cand) =>
+            cand._partRole === "body_detail" &&
+            cand.directives.length === 0 &&
+            cand.el !== torsoEl &&
+            Boolean(bodyNode.contains(cand.el))
+        );
+        if (detailTargets.length > 0 && buildClipPath("svgtuber_body_clip", torsoEl)) {
+          detailTargets.forEach((cand) => wrapWithClip(cand.el, "svgtuber_body_clip", "svgtuber-25d-clip-wrap"));
+        }
+      }
+
+      if (!isMech && skullBaseEl) {
+        const headClipSource =
+          skullBaseEl.querySelector<SVGGraphicsElement>("#Head, #head, #ellipse7, path, ellipse") ||
+          (skullBaseEl.tagName?.toLowerCase() !== "g" ? skullBaseEl : null);
+        const cheekTargets = bindings.filter((cand) => {
+          if (cand._partRole !== "face_feature") return false;
+          const meta = tokenizeMeta(`${cand.id || ""} ${cand.label || ""}`.toLowerCase());
+          return /\b(cheek\s+warmth|blush)\b/.test(meta);
+        });
+        if (headClipSource && cheekTargets.length > 0 && buildClipPath("svgtuber_head_clip", headClipSource)) {
+          cheekTargets.forEach((cand) => wrapWithClip(cand.el, "svgtuber_head_clip", "svgtuber-head-clip-wrap"));
+        }
+      }
+
+      if (isMech && visorEl) {
+        const visorTargets = bindings.filter((cand) => cand._inVisor);
+        if (visorTargets.length > 0 && buildClipPath("svgtuber_visor_clip", visorEl, "svgtuber_visor_clip_shape")) {
+          visorTargets.forEach((cand) => wrapWithClip(cand.el, "svgtuber_visor_clip", "svgtuber-visor-clip-wrap"));
+        }
+      }
+    } catch {}
   }
 
   return {
@@ -768,6 +1187,10 @@ export function classifyRigBindings25D(
     forceSpherical: mechInfo.forceSpherical,
     headRx: headHalfWidth,
     headRy: headHalfHeight,
+    headCenterCx,
+    headCenterCy,
+    bodyCenterCx,
+    bodyRx: bodyHalfWidth,
   };
 }
 
@@ -799,56 +1222,204 @@ export function compute25DPerspective(opts: Perspective25DOptions): Perspective2
   if (amt > 0) {
     const effYaw = softArcDeg(yaw, 38);
     const effPitch = softArcDeg(pitch, 30);
-    const dPhi = Math.max(-0.62, Math.min(0.62, (effYaw * 0.72 * amt * Math.PI) / 180));
-    const dTheta = Math.max(-0.50, Math.min(0.50, (effPitch * 0.65 * amt * Math.PI) / 180));
+    const dirYaw = opts.directiveYaw !== undefined ? opts.directiveYaw : effYaw;
+    const dirPitch = opts.directivePitch !== undefined ? opts.directivePitch : effPitch;
+    const dPhi = (softArcDeg(effYaw * 0.78 * amt, 38) * Math.PI) / 180;
+    const dTheta = (softArcDeg(effPitch * 0.68 * amt, 30) * Math.PI) / 180;
     const sinDPhi = Math.sin(dPhi);
     const cosDPhi = Math.cos(dPhi);
     const sinDTheta = Math.sin(dTheta);
     const cosDTheta = Math.cos(dTheta);
     const blendAmt = Math.min(1, amt);
 
-    if (role === "head_root") {
-      // Gentle cosine cranium foreshortening around center pivot (all DOM children inside head_root inherit this).
-      sx *= 1 - (1 - cosYaw) * 0.14 * amt;
-      sy *= 1 - (1 - cosPitch) * 0.10 * amt;
-      skewY += -sinYaw * sinPitch * 2.2 * amt;
-      extraTx += -sinYaw * headRx * 0.06 * amt;
+    const bodyYaw = opts.bodyYaw !== undefined ? opts.bodyYaw : yaw * 0.25;
+    const effBodyYaw = softArcDeg(bodyYaw, 34);
+    const bDPhi = (softArcDeg(effBodyYaw * 0.74 * amt, 34) * Math.PI) / 180;
+    const sinBDPhi = Math.sin(bDPhi);
+    const cosBDPhi = Math.cos(bDPhi);
+    const bodyRx = opts.bodyRx && opts.bodyRx > 20 ? opts.bodyRx : 210;
+
+    if (role === "body_root") {
+      // Gentle cosine torso foreshortening around center pivot (zero skewY / counter-shift so children stay welded).
+      sx *= Math.max(0.86, 1 - (1 - cosBDPhi) * 0.16);
+      sy *= Math.max(0.92, 1 - (1 - cosDTheta) * 0.06);
+    } else if (role === "body_front") {
+      // Front-torso center features (collar, chest core, pebble) ride smoothly across the torso surface
+      // while compensating for any explicit [Follow {yaw}] already present so bells stay pinned to collars.
+      const targetTx = bodyRx * 0.13 * sinBDPhi;
+      const alreadyFollowTx = opts.followYaw && opts.followYaw > 0 ? dirYaw * (opts.followYaw / 15) : 0;
+      const remTx = targetTx - alreadyFollowTx * blendAmt;
+      const minAddTx = bodyRx * 0.02 * sinBDPhi;
+      if (opts.followYaw && opts.followYaw > 0) {
+        extraTx += targetTx >= 0 ? Math.max(Math.min(minAddTx, targetTx), remTx) : Math.min(Math.max(minAddTx, targetTx), remTx);
+      } else {
+        extraTx += targetTx;
+      }
+      sx *= Math.max(0.82, cosBDPhi);
+      skewY += -sinBDPhi * sinDTheta * 1.4;
+    } else if (role === "body_back") {
+      // Rear torso layers (hood back shell, capes, wings) counter-shift opposite to the torso turn.
+      extraTx += -sinBDPhi * bodyRx * 0.14;
+      sx *= Math.max(0.86, 1 - (1 - cosBDPhi) * 0.28);
+    } else if (role === "body_detail") {
+      // Chest plates, sweater ribs, and shoulder spots wrap across the curved torso (clipped cleanly to #Body).
+      if (Math.abs(side) < 0.25) {
+        extraTx += bodyRx * 0.10 * sinBDPhi;
+        sx *= Math.max(0.82, cosBDPhi);
+      } else {
+        const phi0 = Math.asin(Math.max(-0.80, Math.min(0.80, side * 0.72)));
+        const phi1 = Math.max(-1.18, Math.min(1.18, phi0 + bDPhi));
+        extraTx += bodyRx * 0.22 * (Math.sin(phi1) - Math.sin(phi0));
+        const rawSx = Math.cos(phi1) / Math.max(0.38, Math.cos(phi0));
+        sx *= Math.max(0.66, Math.min(1.08, rawSx));
+      }
+      skewY += -sinBDPhi * sinDTheta * 1.2;
+    } else if (role === "body_arm") {
+      // Shoulder-welded arm foreshortening: far arm narrows from its shoulder pivot, near arm opens slightly.
+      if (side * sinBDPhi >= 0) {
+        sx *= Math.max(0.76, 1 - Math.abs(side * sinBDPhi) * 0.42);
+      } else {
+        sx *= Math.min(1.06, 1 + Math.abs(side * sinBDPhi) * 0.16);
+      }
+      extraTx += sinBDPhi * bodyRx * 0.04;
+      skewY += -side * sinBDPhi * 1.6;
+    } else if (role === "body_tail") {
+      // Tail behind the body counter-shifts opposite to the torso turn.
+      extraTx += -sinBDPhi * bodyRx * 0.18;
+      sx *= Math.max(0.84, 1 - (1 - cosBDPhi) * 0.35);
+    } else if (opts.isMechanical) {
+      // Rigid 3D Box / Extruded-Prism Projection for Mechanical / Robot Heads:
+      // All front-face features share a single front plane, while side panels unfold or extrude welded to the seam.
+      const frontScaleX = Math.max(0.74, cosDPhi);
+      const frontScaleY = Math.max(0.86, cosDTheta);
+      const frontShiftX = headRx * 0.16 * sinDPhi;
+      const frontShiftY = headRy * 0.08 * sinDTheta;
+
+      if (role === "head_root") {
+        // Keep head_root rigid/neutral so mech_head_base and mech_head_side stay pixel-locked with zero double-skew.
+      } else if (role === "mech_head_base") {
+        sx *= frontScaleX;
+        sy *= frontScaleY;
+        extraTx += frontShiftX;
+        extraTy += frontShiftY;
+      } else if (role === "mech_head_side") {
+        // Left side (side < 0) exposes when turning right (sinDPhi > 0); right side (side > 0) when turning left.
+        const isExposed = side * sinDPhi < -0.004;
+        if (isExposed) {
+          if (opts.mechSideMode === "hinged") {
+            const hingeDx = frontShiftX - side * headRx * (1 - frontScaleX);
+            extraTx += hingeDx;
+            extraTy += frontShiftY;
+            sx *= Math.min(1.0, Math.abs(sinDPhi) * 1.45);
+            sy *= frontScaleY;
+            skewY += -side * sinDTheta * 3.5;
+          } else {
+            // Sloped prism or chamfered box side silhouette: extrude parallel with matching scale and zero skew.
+            sx *= frontScaleX;
+            sy *= frontScaleY;
+            extraTx += frontShiftX - headRx * 0.28 * sinDPhi;
+            extraTy += frontShiftY - headRy * 0.05 * sinDTheta;
+          }
+        }
+      } else if (role === "mech_ear") {
+        const seamDx = frontShiftX - side * headRx * (1 - frontScaleX);
+        if (side * sinDPhi >= 0) {
+          // Far ear tucks behind the leading chassis edge
+          extraTx += seamDx - side * Math.abs(sinDPhi) * headRx * 0.18;
+          sx *= Math.max(0.50, 1 - Math.abs(sinDPhi) * 1.35);
+        } else {
+          // Near ear rides on the exposed side wall, welded near the front seam
+          extraTx += seamDx + side * Math.abs(sinDPhi) * headRx * 0.10;
+          sx *= Math.min(1.12, 1 + Math.abs(sinDPhi) * 0.25);
+        }
+        extraTy += frontShiftY - sinDTheta * headRy * 0.16;
+        skewY += -side * sinDTheta * 3.0;
+      } else if (role === "ear_or_horn") {
+        // Robot antennae stay welded to the top plane of mech_head_base.
+        extraTx += frontShiftX;
+        extraTy += frontShiftY;
+        sx *= Math.max(0.72, Math.min(1.12, 1 - side * sinDPhi * 0.22));
+      } else if (role === "hair_front" || role === "hair_crown") {
+        // Top beacon / forehead trim rides rigidly with the front faceplate.
+        extraTx += frontShiftX;
+        extraTy += frontShiftY;
+        sx *= frontScaleX;
+        sy *= frontScaleY;
+      } else if (role === "face_feature" || role === "face_mouth") {
+        // Recessed CRT visor features lag slightly inside the bezel; faceplate decals stay coplanar.
+        const depthMul = opts.inVisor ? 0.85 : 1.0;
+        extraTx += frontShiftX * depthMul;
+        extraTy += frontShiftY * depthMul;
+        sx *= frontScaleX;
+        sy *= frontScaleY;
+      } else if (role === "face_dist") {
+        const df = opts.distFactor !== undefined ? Math.max(0, opts.distFactor) : 0;
+        const alreadyDistTx = dirYaw * df * 2.2;
+        const alreadyDistTy = dirPitch * df * 1.6;
+        const targetTx = opts.inVisor ? frontShiftX * 0.88 : frontShiftX * 1.08;
+        const targetTy = opts.inVisor ? frontShiftY * 0.88 : frontShiftY * 1.04;
+        extraTx += targetTx - alreadyDistTx * blendAmt;
+        extraTy += targetTy - alreadyDistTy * blendAmt;
+        sx *= frontScaleX;
+        sy *= frontScaleY;
+      }
+    } else if (role === "head_root") {
+      // Gentle cosine cranium foreshortening around center pivot (zero skewY / counter-shift so children stay cohesive).
+      sx *= Math.max(0.86, 1 - (1 - cosDPhi) * 0.12);
+      sy *= Math.max(0.90, 1 - (1 - cosDTheta) * 0.08);
     } else if (role === "outer_back_hair" || role === "neck") {
       // Handled by exact cranial/cervical socket coupling in the 2-pass transform evaluator.
     } else if (role === "ear") {
-      // Anatomical side ears behind Head_Base_Group:
-      // - Far ear (side * sinDPhi > 0) tucks inward behind #Head so the cheek naturally occludes it, and narrows.
-      // - Near ear (side * sinDPhi < 0) rotates forward into fuller 3/4 view from its inner attachment pivot.
-      // - Pitch moves ears opposite to front facial features (ears rise when bowing head down, drop when looking up).
+      // Anatomical side ears projected behind the cranium (z0 = -0.22) via unified 3D ellipsoid rotation,
+      // subtracting any explicit [Follow] already on the ear group so it never double-dips.
+      const x0 = side * 0.92;
+      const y0 = vert * 0.30;
+      const z0 = -0.22;
+      const pr = project3DEllipsoid(x0, y0, z0, dPhi, dTheta);
+      const targetTx = headRx * 0.92 * (pr.x1 - x0);
+      const targetTy = headRy * 0.85 * (pr.y1 - y0);
+      const alreadyFollowTx = opts.followYaw ? dirYaw * (opts.followYaw / 15) : 0;
+      const alreadyFollowTy = opts.followPitch ? dirPitch * (opts.followPitch / 15) : 0;
+      extraTx += targetTx - alreadyFollowTx * blendAmt;
+      extraTy += targetTy - alreadyFollowTy * blendAmt;
       if (side * sinDPhi >= 0) {
-        extraTx += -side * Math.abs(sinDPhi) * headRx * 0.36;
-        sx *= Math.max(0.52, 1 - Math.abs(side * sinDPhi) * 1.45);
+        sx *= Math.max(0.52, 1 - Math.abs(side * sinDPhi) * 1.25);
       } else {
-        extraTx += sinDPhi * headRx * 0.08;
-        sx *= Math.min(1.16, 1 + Math.abs(side * sinDPhi) * 0.42);
+        sx *= Math.min(1.16, 1 + Math.abs(side * sinDPhi) * 0.38);
       }
-      extraTy += -sinDTheta * headRy * 0.28;
-      skewY += -side * sinPitch * 4.5 * amt;
+      skewY += -side * sinDTheta * 4.2;
     } else if (role === "ear_or_horn") {
       // Crown-mounted horns / cowlicks / ahoge: welded at their skull attachment pivot (zero extraTx/extraTy)
-      // with differential near/far width compression and subtle pitch counter-tilt.
-      const asymK = side * sinYaw >= 0 ? 0.38 : 0.14;
-      const autoScale = 1 - side * sinYaw * asymK * amt - (1 - cosYaw) * 0.05 * amt;
+      // using saturated dPhi/dTheta so amt = 2.0 stays balanced.
+      const asymK = side * sinDPhi >= 0 ? 0.38 : 0.14;
+      const autoScale = 1 - side * sinDPhi * asymK - (1 - cosDPhi) * 0.05;
       sx *= Math.max(0.60, Math.min(1.16, autoScale));
-      skewY += -side * sinPitch * 4.5 * amt;
+      skewY += -side * sinDTheta * 4.2;
     } else if (role === "back_hair") {
       // Back hair behind the cranium counter-shifts opposite to the front face in both yaw and pitch,
       // accounting for any negative [Dist] parallax already present on the group so it never over-travels.
-      const alreadyBackTx = effYaw * Math.min(0, opts.distFactor || 0) * 2.2;
-      const alreadyBackTy = effPitch * Math.min(0, opts.distFactor || 0) * 1.6;
+      const alreadyBackTx = dirYaw * Math.min(0, opts.distFactor || 0) * 2.2;
+      const alreadyBackTy = dirPitch * Math.min(0, opts.distFactor || 0) * 1.6;
       extraTx += -sinDPhi * headRx * 0.18 - alreadyBackTx * blendAmt;
       extraTy += -sinDTheta * headRy * 0.14 - alreadyBackTy * blendAmt;
       sx *= Math.max(0.88, 1 - (1 - cosDPhi) * 0.45);
-    } else if (role === "hair_front") {
-      // Forehead crown & bangs wrap forward across the upper sphere shell (accounting for any existing [Dist] shift).
+    } else if (role === "hair_crown") {
+      // Full-head hair dome wraps near the cranium mid-plane (z0 = 0.16) so it never pulls away from the temples.
       const df = Math.max(0, opts.distFactor || 0);
-      const alreadyDistTx = effYaw * df * 2.2;
-      const alreadyDistTy = effPitch * df * 1.6;
+      const alreadyDistTx = dirYaw * df * 2.2;
+      const alreadyDistTy = dirPitch * df * 1.6;
+      const pr = project3DEllipsoid(0, -0.35, 0.16, dPhi, dTheta);
+      const targetTx = headRx * 0.25 * pr.x1;
+      const targetTy = headRy * 0.18 * (pr.y1 - -0.35);
+      extraTx += targetTx - alreadyDistTx * blendAmt;
+      extraTy += targetTy - alreadyDistTy * blendAmt;
+      sx *= Math.max(0.88, 1 - (1 - cosDPhi) * 0.22);
+      sy *= Math.max(0.90, 1 - (1 - cosDTheta) * 0.20);
+    } else if (role === "hair_front") {
+      // Narrow forehead bangs wrap forward across the upper sphere shell (accounting for any existing [Dist] shift).
+      const df = Math.max(0, opts.distFactor || 0);
+      const alreadyDistTx = dirYaw * df * 2.2;
+      const alreadyDistTy = dirPitch * df * 1.6;
       const targetTx = headRx * 0.44 * sinDPhi;
       const minAddTx = headRx * 0.14 * sinDPhi;
       const remTx = targetTx - alreadyDistTx * blendAmt;
@@ -861,13 +1432,13 @@ export function compute25DPerspective(opts: Perspective25DOptions): Perspective2
 
       sx *= Math.max(0.82, 1 - (1 - cosDPhi) * 1.15);
       sy *= Math.max(0.86, 1 - (1 - cosDTheta) * 0.85);
-      skewY += -sinYaw * sinPitch * 1.8 * amt;
+      skewY += -sinDPhi * sinDTheta * 2.4;
     } else if (role === "side_hair") {
       // Temple-framing side locks & braids: leading side lock hugs & foreshortens at the far temple,
       // while trailing side lock sweeps forward across the trailing cheek.
       const df = Math.max(0, opts.distFactor || 0);
-      const alreadyDistTx = effYaw * df * 2.2;
-      const alreadyDistTy = effPitch * df * 1.6;
+      const alreadyDistTx = dirYaw * df * 2.2;
+      const alreadyDistTy = dirPitch * df * 1.6;
       const targetTx = headRx * (side * sinDPhi >= 0 ? 0.16 : 0.36) * sinDPhi;
       extraTx += targetTx - alreadyDistTx * blendAmt;
       const targetTy = headRy * 0.24 * sinDTheta;
@@ -877,71 +1448,74 @@ export function compute25DPerspective(opts: Perspective25DOptions): Perspective2
       } else {
         sx *= Math.min(1.10, 1 + Math.abs(side * sinDPhi) * 0.28);
       }
-      skewY += -sinYaw * sinPitch * 1.6 * amt;
+      skewY += -sinDPhi * sinDTheta * 2.2;
     } else if (role === "face_feature" || role === "face_mouth") {
-      // True 3D Ellipsoid Surface Projection for eyes, eyebrows, cheeks, and mouths:
+      // Unified 3D Ellipsoid Surface Projection R_x(dTheta) * R_y(dPhi) for eyes, brows, cheeks, and mouths.
       if (opts.bilateralWide) {
-        // Exact symmetric 3D rotation for bilateral blush/cheek pairs around headCenterCx:
-        // x'(+-x0) = z0 * sin(dPhi) +- x0 * cos(dPhi)
-        extraTx += headRx * 0.45 * sinDPhi;
-        extraTy += headRy * 0.38 * sinDTheta;
+        const pr = project3DEllipsoid(0, vert * 0.65, 1.0, dPhi, dTheta);
+        extraTx += headRx * 0.54 * pr.x1;
+        extraTy += headRy * 0.44 * (pr.y1 - vert * 0.65);
         sx *= Math.max(0.74, cosDPhi);
         sy *= Math.max(0.82, cosDTheta);
-        skewY += -sinYaw * sinPitch * 1.8 * amt;
+        skewY += -sinDPhi * sinDTheta * 2.4;
       } else {
-        const phi0 = Math.asin(Math.max(-0.82, Math.min(0.82, side * 0.80)));
-        const theta0 = Math.asin(Math.max(-0.78, Math.min(0.78, vert * 0.75)));
-        const phi1 = Math.max(-1.22, Math.min(1.22, phi0 + dPhi));
-        const theta1 = Math.max(-1.10, Math.min(1.10, theta0 + dTheta));
-        const rhoX = role === "face_mouth" ? 0.56 : 0.50;
-        const rhoY = role === "face_mouth" ? 0.44 : 0.42;
+        const x0 = side * 0.78;
+        const y0 = vert * 0.72;
+        const baseZ = Math.sqrt(Math.max(0.16, 1 - x0 * x0 * (role === "face_mouth" ? 0.8 : 0.85) - y0 * y0 * (role === "face_mouth" ? 0.6 : 0.65)));
+        const z0 = role === "face_mouth" ? Math.max(0.45, baseZ * 1.06) : baseZ;
+        const pr = project3DEllipsoid(x0, y0, z0, dPhi, dTheta);
+        const rhoX = role === "face_mouth" ? 0.56 : 0.52;
+        const rhoY = role === "face_mouth" ? 0.46 : 0.44;
 
-        extraTx += headRx * rhoX * (Math.sin(phi1) - Math.sin(phi0));
-        extraTy += headRy * rhoY * (Math.sin(theta1) - Math.sin(theta0));
+        extraTx += headRx * rhoX * (pr.x1 - x0);
+        extraTy += headRy * rhoY * (pr.y1 - y0);
 
-        const rawSx = Math.cos(phi1) / Math.max(0.35, Math.cos(phi0));
+        const rawSx = pr.zY / Math.max(0.35, z0);
         if (role === "face_mouth") {
-          const mouthSx = rawSx - (1 - cosDPhi) * 0.85;
+          const mouthSx = rawSx - (1 - cosDPhi) * 0.65;
           sx *= Math.max(0.70, Math.min(1.06, mouthSx));
         } else {
-          const dampedSx = rawSx < 1 ? 1 - (1 - rawSx) * 0.95 : 1 + (rawSx - 1) * 0.55;
+          const dampedSx = rawSx < 1 ? 1 - (1 - rawSx) * 0.90 : 1 + (rawSx - 1) * 0.45;
           sx *= Math.max(0.64, Math.min(1.10, dampedSx));
         }
 
-        const rawSy = Math.cos(theta1) / Math.max(0.35, Math.cos(theta0));
+        const rawSy = pr.z1 / Math.max(0.35, pr.zY);
         const dampedSy = rawSy < 1 ? 1 - (1 - rawSy) * 0.65 : 1 + (rawSy - 1) * 0.35;
         sy *= Math.max(0.78, Math.min(1.06, dampedSy));
-        skewY += -sinYaw * sinPitch * 2.2 * amt;
+        skewY += -sinDPhi * sinDTheta * 3.0;
       }
     } else if (role === "face_dist") {
-      // Protruding nose / snout / muzzle on the outer spherical shell (ρ_x ≈ 0.60),
+      // Protruding nose / snout / muzzle projected via R_x(dTheta)*R_y(dPhi) at z0 = 1.18,
       // blending seamlessly with any explicit [Dist] parallax already on the group.
       const df = opts.distFactor !== undefined ? Math.max(0, opts.distFactor) : 0;
-      const alreadyDistTx = effYaw * df * 2.2;
-      const alreadyDistTy = effPitch * df * 1.6;
-      const targetTx = headRx * 0.60 * sinDPhi;
-      const minAddTx = sinYaw * (Math.max(0.08, df) * 8.0) * amt;
+      const alreadyDistTx = dirYaw * df * 2.2;
+      const alreadyDistTy = dirPitch * df * 1.6;
+      const x0 = side * 0.5;
+      const y0 = vert * 0.5;
+      const pr = project3DEllipsoid(x0, y0, 1.18, dPhi, dTheta);
+      const targetTx = headRx * 0.56 * (pr.x1 - x0);
+      const minAddTx = sinDPhi * (Math.max(0.08, df) * 8.0);
       const remTx = targetTx - alreadyDistTx * blendAmt;
       extraTx += targetTx >= 0 ? Math.max(minAddTx, remTx) : Math.min(minAddTx, remTx);
 
-      const targetTy = headRy * 0.48 * sinDTheta;
-      const minAddTy = sinPitch * (Math.max(0.08, df) * 10.0) * amt;
+      const targetTy = headRy * 0.46 * (pr.y1 - y0);
+      const minAddTy = sinDTheta * (Math.max(0.08, df) * 10.0);
       const remTy = targetTy - alreadyDistTy * blendAmt;
-      extraTy += (targetTy >= 0 ? Math.max(minAddTy, remTy) : Math.min(minAddTy, remTy)) - (1 - cosYaw) * 2.2 * amt;
+      extraTy += (targetTy >= 0 ? Math.max(minAddTy, remTy) : Math.min(minAddTy, remTy)) - (1 - cosDPhi) * 2.2;
 
       sx *= Math.max(0.78, Math.min(1.08, 1 - (1 - cosDPhi) * 1.35));
       sy *= Math.max(0.82, 1 - (1 - cosDTheta) * 1.10);
     } else if (role === "snout_sub") {
       // Sub-features on the front tip of a protruding snout/muzzle (e.g. bilateral nostrils).
       extraTx += -side * (1 - cosDPhi) * headRx * 0.08;
-      const asymK = side * sinYaw >= 0 ? 0.42 : 0.16;
-      const autoScale = 1 - side * sinYaw * asymK * amt - (1 - cosYaw) * 0.05 * amt;
+      const asymK = side * sinDPhi >= 0 ? 0.42 : 0.16;
+      const autoScale = 1 - side * sinDPhi * asymK - (1 - cosDPhi) * 0.05;
       sx *= Math.max(0.60, Math.min(1.14, autoScale));
     } else {
-      const asymK = side * sinYaw >= 0 ? 0.28 : 0.14;
-      const autoScale = 1 - side * sinYaw * asymK * amt - (1 - cosYaw) * 0.08 * amt;
+      const asymK = side * sinDPhi >= 0 ? 0.28 : 0.14;
+      const autoScale = 1 - side * sinDPhi * asymK - (1 - cosDPhi) * 0.08;
       sx *= Math.max(0.64, Math.min(1.16, autoScale));
-      skewY += -sinYaw * sinPitch * 1.8 * amt;
+      skewY += -sinDPhi * sinDTheta * 2.4;
     }
   }
 

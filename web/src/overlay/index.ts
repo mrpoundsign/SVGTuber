@@ -17,6 +17,7 @@ import {
   computeTransformMirrorSign,
   computeSphericalEyePaths,
   type SphericalEyeMetrics,
+  type AvatarGeometryProfile,
   type RigBinding,
 } from "./rig.ts";
 import {
@@ -29,6 +30,8 @@ import {
 import {
   computeAnchorCenter,
   buildAccessoryTransform,
+  buildAccessoryTransform25D,
+  classifyAccessory25D,
   isAccessoryVisible,
 } from "./accessories.ts";
 
@@ -91,6 +94,7 @@ import {
   let sphericalEyeR: BoundSphericalEye | null = null;
   let activeAvatarIsMechanical = false;
   let activeAvatarForceSpherical = false;
+  let activeGeoProfile: AvatarGeometryProfile | null = null;
 
   let activeExpressions: Record<string, boolean> = {};
   let activeAccessories: AccessoryConfig[] = [];
@@ -125,7 +129,7 @@ import {
 
   // Live settings override & interactive 2.5D turn preview state so toggling the checkbox
   // or dragging the slider in Studio takes effect immediately (even with camera off or stationary).
-  let perspSkewOverride: { enabled?: boolean; amount?: number } = {};
+  let perspSkewOverride: { enabled?: boolean; amount?: number; facingYaw?: number } = {};
   let perspPreviewUntil = 0;
   let perspPreviewStart = 0;
 
@@ -139,6 +143,10 @@ import {
     if (typeof t.perspectiveSkewAmount === "number" && !isNaN(t.perspectiveSkewAmount)) {
       perspSkewOverride.amount = t.perspectiveSkewAmount;
       latestParams.perspectiveSkewAmount = t.perspectiveSkewAmount;
+    }
+    if (typeof t.facingYaw === "number" && !isNaN(t.facingYaw)) {
+      perspSkewOverride.facingYaw = t.facingYaw;
+      latestParams.facingYaw = t.facingYaw;
     }
     if (typeof t.physicsEnabled === "boolean") {
       latestParams.physicsEnabled = t.physicsEnabled;
@@ -174,6 +182,10 @@ import {
         perspSkewOverride.amount = parsed.amount;
         latestParams.perspectiveSkewAmount = parsed.amount;
       }
+      if (typeof parsed.facingYaw === "number" && !isNaN(parsed.facingYaw)) {
+        perspSkewOverride.facingYaw = parsed.facingYaw;
+        latestParams.facingYaw = parsed.facingYaw;
+      }
     }
   } catch {}
 
@@ -200,6 +212,10 @@ import {
         if (typeof parsed.amount === "number" && !isNaN(parsed.amount)) {
           perspSkewOverride.amount = parsed.amount;
           latestParams.perspectiveSkewAmount = parsed.amount;
+        }
+        if (typeof parsed.facingYaw === "number" && !isNaN(parsed.facingYaw)) {
+          perspSkewOverride.facingYaw = parsed.facingYaw;
+          latestParams.facingYaw = parsed.facingYaw;
         }
         if (parsed.previewAt && Date.now() - parsed.previewAt < 1500 && perspSkewOverride.enabled) {
           const now = performance.now();
@@ -522,6 +538,7 @@ import {
       activeRigBindings,
       computeTargetAnchorCenter(svg as any, svg)
     );
+    activeGeoProfile = geoProfile;
     activeAvatarIsMechanical = geoProfile.isMechanical;
     activeAvatarForceSpherical = geoProfile.forceSpherical;
 
@@ -1288,6 +1305,10 @@ import {
 
       scanAndBindAccessoryDirectives(accGroup);
     }
+
+    if (latestParams) {
+      applyRigTransforms(performance.now());
+    }
   }
 
   const DEFAULT_PARAM_FALLBACKS: Record<string, number> = {
@@ -1358,11 +1379,14 @@ import {
       }
     }
 
-    if (!latestParams || activeRigBindings.length === 0) return;
+    if (!latestParams || (activeRigBindings.length === 0 && activeAccessories.length === 0)) return;
 
     const dt = lastTransformTime ? Math.min(0.05, Math.max(0.001, (now - lastTransformTime) / 1000)) : 1 / 60;
     lastTransformTime = now;
 
+    if (perspSkewOverride.facingYaw !== undefined) {
+      latestParams.facingYaw = perspSkewOverride.facingYaw;
+    }
     const poseSmoothMult =
       typeof latestParams.poseSmoothing === "number" && !isNaN(latestParams.poseSmoothing) && latestParams.poseSmoothing > 0
         ? latestParams.poseSmoothing
@@ -1372,14 +1396,6 @@ import {
       : stepSmoothedPose(smoothedPoseState, latestParams as ParamFrame, dt, poseSmoothMult);
     renderedParams = p;
 
-    let headYaw = p.headYaw || 0;
-    let headPitch = p.headPitch || 0;
-    const headRoll = p.headRoll || 0;
-    const audioVol = parseFloat(String(p.audioVolume || 0));
-
-    // When the user toggles the 2.5D checkbox or drags the 2.5D slider while the camera is off
-    // or while looking straight at the slider (|headYaw| < 5°), perform a smooth 2.2s preview head turn
-    // so the 2.5D perspective skew/scale effect is immediately visible!
     const isPerspEnabled =
       perspSkewOverride.enabled !== undefined
         ? perspSkewOverride.enabled
@@ -1387,7 +1403,7 @@ import {
           ? Boolean(p.perspectiveSkewEnabled)
           : true;
     let globalPerspAmount = 0;
-    if (!isFreezeMode && isPerspEnabled && (!activeAvatarIsMechanical || activeAvatarForceSpherical)) {
+    if (!isFreezeMode && isPerspEnabled) {
       const rawAmt =
         perspSkewOverride.amount !== undefined
           ? perspSkewOverride.amount
@@ -1396,14 +1412,39 @@ import {
             : 1.0;
       globalPerspAmount = isNaN(rawAmt) ? 1.0 : Math.max(0, rawAmt);
     }
-    if (!isFreezeMode && globalPerspAmount > 0 && now < perspPreviewUntil && Math.abs(headYaw) < 5) {
+
+    const rawFacingYaw = p.facingYaw !== undefined ? parseFloat(String(p.facingYaw)) : 0;
+    const facingYaw =
+      isPerspEnabled && !isNaN(rawFacingYaw) ? Math.max(-35, Math.min(35, rawFacingYaw)) : 0;
+
+    const trackedHeadYaw = p.headYaw || 0;
+    let perspHeadYaw = isPerspEnabled
+      ? softArcDeg(facingYaw, 35) + softArcDeg(trackedHeadYaw, 34)
+      : trackedHeadYaw;
+    let headPitch = p.headPitch || 0;
+    const headRoll = p.headRoll || 0;
+    const audioVol = parseFloat(String(p.audioVolume || 0));
+
+    // When the user toggles the 2.5D checkbox or drags the 2.5D slider while the camera is off
+    // or while looking straight at the slider (|trackedHeadYaw| < 5°), perform a smooth 2.2s preview head turn
+    // oscillating around facingYaw so the 2.5D perspective skew/scale effect is immediately visible!
+    let previewDeltaYaw = 0;
+    if (!isFreezeMode && globalPerspAmount > 0 && now < perspPreviewUntil && Math.abs(trackedHeadYaw) < 5) {
       const elapsed = (now - perspPreviewStart) / 1000;
       const remRatio = Math.min(1, (perspPreviewUntil - now) / 350);
-      headYaw = Math.sin(elapsed * Math.PI * 1.45) * 24 * remRatio;
+      previewDeltaYaw = Math.sin(elapsed * Math.PI * 1.45) * 22 * remRatio;
+      perspHeadYaw = facingYaw + previewDeltaYaw;
       headPitch = -Math.sin(elapsed * Math.PI * 1.15) * 10 * remRatio;
     }
 
-    const rawDeltaYaw = hasPrevPose ? headYaw - prevHeadYaw : 0;
+    // Decouple stance yaw (facingYaw) from [Follow] head translation so resting at ±22° rotates
+    // torso & head cleanly in place without sliding the head sideways off the shoulders.
+    const liveYaw = trackedHeadYaw + previewDeltaYaw;
+    const followHeadYaw = liveYaw + facingYaw * 0.22;
+    const springYaw = liveYaw + facingYaw * 0.35;
+    const bodyYaw = facingYaw * 0.78 + liveYaw * 0.22;
+
+    const rawDeltaYaw = hasPrevPose ? springYaw - prevHeadYaw : 0;
     const rawDeltaPitch = hasPrevPose ? headPitch - prevHeadPitch : 0;
     const rawDeltaRoll = hasPrevPose ? headRoll - prevHeadRoll : 0;
     const maxStepDeg = 220 * dt;
@@ -1413,13 +1454,18 @@ import {
     const deltaVol = hasPrevPose ? Math.min(0.35, Math.max(0, audioVol - prevAudioVol)) : 0;
 
     hasPrevPose = true;
-    prevHeadYaw = headYaw;
+    prevHeadYaw = springYaw;
     prevHeadPitch = headPitch;
     prevHeadRoll = headRoll;
     prevAudioVol = audioVol;
 
-    const arcYaw = softArcDeg(headYaw, 38);
+    const arcYaw = softArcDeg(followHeadYaw, 38);
     const arcPitch = softArcDeg(headPitch, 32);
+    const dPhiVis = (softArcDeg(softArcDeg(perspHeadYaw, 38) * 0.78 * globalPerspAmount, 38) * Math.PI) / 180;
+    const sinDPhiVis = Math.sin(dPhiVis);
+    const visorClipShapes = container!.querySelectorAll<SVGGraphicsElement>(
+      "#svgtuber_visor_clip_shape, .svgtuber-visor-clip-shape"
+    );
 
     let globalPhysicsMult = 1.0;
     if (isFreezeMode || p.physicsEnabled === false) {
@@ -1503,8 +1549,10 @@ import {
             const ky = params.skewy ? parseFloat(params.skewy) : undefined;
             if (fore !== undefined || persp !== undefined || kx !== undefined || ky !== undefined) {
               const p25 = compute25DPerspective({
-                headYaw,
+                headYaw: perspHeadYaw,
                 headPitch,
+                directiveYaw: arcYaw,
+                directivePitch: arcPitch,
                 sideOffset: b._sideOffset || 0,
                 partRole: b._partRole,
                 isHeadRoot: Boolean(b._isHeadRoot),
@@ -1540,8 +1588,10 @@ import {
             const ky = params.skewy ? parseFloat(params.skewy) : undefined;
             if (fore !== undefined || persp !== undefined || kx !== undefined || ky !== undefined) {
               const p25 = compute25DPerspective({
-                headYaw,
+                headYaw: perspHeadYaw,
                 headPitch,
+                directiveYaw: arcYaw,
+                directivePitch: arcPitch,
                 sideOffset: b._sideOffset || 0,
                 partRole: b._partRole,
                 isHeadRoot: false,
@@ -1561,7 +1611,7 @@ import {
           }
           case "skew": {
             const hasExplicitAxis = Boolean(params.x || params.y);
-            const rawX = params.x ? getParam(params.x, 0) : hasExplicitAxis ? 0 : headYaw / 25;
+            const rawX = params.x ? getParam(params.x, 0) : hasExplicitAxis ? 0 : perspHeadYaw / 25;
             const rawY = params.y ? getParam(params.y, 0) : hasExplicitAxis ? 0 : headPitch / 20;
             const px = params.x && params.x.toLowerCase() === "headyaw" ? rawX / 25 : rawX;
             const py = params.y && params.y.toLowerCase() === "headpitch" ? rawY / 20 : rawY;
@@ -1574,8 +1624,10 @@ import {
             const persp = params.persp ? parseFloat(params.persp) : undefined;
             if (fore !== undefined || persp !== undefined) {
               const p25 = compute25DPerspective({
-                headYaw,
+                headYaw: perspHeadYaw,
                 headPitch,
+                directiveYaw: arcYaw,
+                directivePitch: arcPitch,
                 sideOffset: b._sideOffset || 0,
                 isHeadRoot: Boolean(b._isHeadRoot),
                 amount: 0,
@@ -1913,14 +1965,28 @@ import {
         }
       }
 
+      if (b._partRole === "mech_head_side") {
+        const sideVisible = globalPerspAmount > 0 && (b._sideOffset || 0) * sinDPhiVis < -0.004;
+        el.style.display = sideVisible ? "inline" : "none";
+      }
+
       if (globalPerspAmount > 0 && b._partRole && b._partRole !== "other") {
         const p25 = compute25DPerspective({
-          headYaw,
+          headYaw: perspHeadYaw,
           headPitch,
+          directiveYaw: arcYaw,
+          directivePitch: arcPitch,
+          bodyYaw,
+          isMechanical: activeAvatarIsMechanical && !activeAvatarForceSpherical,
           sideOffset: b._sideOffset || 0,
           vertOffset: b._vertOffset || 0,
           headRx: b._headRx,
           headRy: b._headRy,
+          bodyRx: b._bodyRx,
+          followYaw: b._followYaw,
+          followPitch: b._followPitch,
+          mechSideMode: b._mechSideMode,
+          inVisor: Boolean(b._inVisor),
           partRole: b._partRole,
           isHeadRoot: Boolean(b._isHeadRoot),
           bilateralWide: Boolean(b._bilateralWide),
@@ -2022,14 +2088,8 @@ import {
           scaleCy = headRootBinding._scaleCy !== undefined ? headRootBinding._scaleCy : headRootBinding.cy;
 
           if (globalPerspAmount > 0) {
-            const dPhi = Math.max(
-              -0.62,
-              Math.min(0.62, (softArcDeg(headYaw, 38) * 0.72 * globalPerspAmount * Math.PI) / 180)
-            );
-            const dTheta = Math.max(
-              -0.50,
-              Math.min(0.50, (softArcDeg(headPitch, 30) * 0.65 * globalPerspAmount * Math.PI) / 180)
-            );
+            const dPhi = (softArcDeg(softArcDeg(perspHeadYaw, 38) * 0.78 * globalPerspAmount, 38) * Math.PI) / 180;
+            const dTheta = (softArcDeg(softArcDeg(headPitch, 30) * 0.68 * globalPerspAmount, 30) * Math.PI) / 180;
             tx += -Math.sin(dPhi) * (b._headRx || 120) * 0.12;
             ty += -Math.sin(dTheta) * (b._headRy || 145) * 0.10;
             sx *= 1 - (1 - Math.cos(dPhi)) * 0.14;
@@ -2105,14 +2165,94 @@ import {
         if (el.style.transformBox) el.style.transformBox = "";
         if (el.style.transformOrigin) el.style.transformOrigin = "";
 
+        const syncVisorClip = (shapeTransform: string) => {
+          if (visorClipShapes.length === 0 || b._partRole !== "mech_head_base") return;
+          visorClipShapes.forEach((clipShape) => {
+            const baseT = (clipShape.dataset?.baseTransform || "").trim();
+            const combined =
+              shapeTransform && baseT ? `${shapeTransform} ${baseT}` : shapeTransform || baseT;
+            if (combined) {
+              clipShape.setAttribute("transform", combined);
+            } else {
+              clipShape.removeAttribute("transform");
+            }
+          });
+        };
+
         if (animParts.length > 0) {
           const animStr = animParts.join(" ");
-          el.setAttribute("transform", b.baseTransform ? `${b.baseTransform.trim()} ${animStr}` : animStr);
+          const finalTransform = b.baseTransform ? `${b.baseTransform.trim()} ${animStr}` : animStr;
+          el.setAttribute("transform", finalTransform);
+          syncVisorClip(finalTransform);
         } else {
           if (b.baseTransform) {
-            el.setAttribute("transform", b.baseTransform.trim());
+            const baseT = b.baseTransform.trim();
+            el.setAttribute("transform", baseT);
+            syncVisorClip(baseT);
           } else {
             el.removeAttribute("transform");
+            syncVisorClip("");
+          }
+        }
+      }
+    }
+
+    if (activeAccessories && activeAccessories.length > 0) {
+      const svg = container!.querySelector("svg");
+      if (svg) {
+        const isMechAvatar = activeAvatarIsMechanical && !activeAvatarForceSpherical;
+        for (const acc of activeAccessories) {
+          if (!acc.enabled) continue;
+          const accNode = svg.querySelector<SVGGraphicsElement>(
+            `.svgtuber-accessory[data-accessory-id="${CSS.escape(acc.id)}"]`
+          );
+          if (!accNode) continue;
+          const anchor = {
+            x: parseFloat(accNode.dataset.anchorX || "0") || 0,
+            y: parseFloat(accNode.dataset.anchorY || "0") || 0,
+          };
+          if (globalPerspAmount > 0 && !isFreezeMode && activeGeoProfile) {
+            const targetName = accNode.dataset.currentTarget || acc.target || "";
+            const isBodyTarget =
+              /^(layer_body|body|body_group|torso)$/i.test(targetName.trim()) ||
+              Boolean(
+                bodyRootBinding?.el &&
+                  bodyRootBinding.el.contains(accNode) &&
+                  !(headRootBinding?.el && headRootBinding.el.contains(accNode))
+              );
+            const cls = classifyAccessory25D({
+              file: acc.file,
+              name: acc.name,
+              id: acc.id,
+              order: acc.order,
+              isBodyTarget,
+              finalX: anchor.x + (acc.x || 0),
+              finalY: anchor.y + (acc.y || 0),
+              headCenterCx: activeGeoProfile.headCenterCx,
+              headCenterCy: activeGeoProfile.headCenterCy,
+              headRx: activeGeoProfile.headRx,
+              headRy: activeGeoProfile.headRy,
+              bodyCenterCx: activeGeoProfile.bodyCenterCx,
+              bodyRx: activeGeoProfile.bodyRx,
+            });
+            const p25 = compute25DPerspective({
+              headYaw: perspHeadYaw,
+              headPitch,
+              bodyYaw,
+              isMechanical: isMechAvatar,
+              sideOffset: cls.sideOffset,
+              vertOffset: cls.vertOffset,
+              headRx: activeGeoProfile.headRx,
+              headRy: activeGeoProfile.headRy,
+              bodyRx: activeGeoProfile.bodyRx,
+              partRole: cls.partRole,
+              bilateralWide: cls.bilateralWide,
+              inVisor: false,
+              amount: globalPerspAmount,
+            });
+            accNode.setAttribute("transform", buildAccessoryTransform25D(acc, anchor, p25));
+          } else {
+            accNode.setAttribute("transform", buildAccessoryTransform(acc, anchor));
           }
         }
       }
@@ -2399,6 +2539,11 @@ import {
             perspSkewOverride.amount = msg.perspectiveSkewAmount;
           } else if (perspSkewOverride.amount !== undefined) {
             msg.perspectiveSkewAmount = perspSkewOverride.amount;
+          }
+          if (typeof msg.facingYaw === "number" && !isNaN(msg.facingYaw)) {
+            perspSkewOverride.facingYaw = msg.facingYaw;
+          } else if (perspSkewOverride.facingYaw !== undefined) {
+            msg.facingYaw = perspSkewOverride.facingYaw;
           }
           latestParams = msg;
           (window as any).latestParams = msg;

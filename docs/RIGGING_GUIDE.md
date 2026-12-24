@@ -310,6 +310,38 @@ Left Braid 3 [Chain {factor: 0.90; lag: 4; pivot: top}]
 
 ---
 
+## 🌐 2.5D Head & Body Depth
+
+SVGTuber automatically adds smooth 2.5D perspective and facing depth on top of your rigged SVG—no extra math or proprietary mesh editors required.
+
+- **Studio Controls**:
+  - **2.5D Head & Body Depth** (`perspectiveSkewEnabled`): Master toggle for automatic 3D head/body projection.
+  - **2.5D Depth Amount** (`perspectiveSkewAmount`, `0.0x`–`2.0x`): Global curvature/extrusion intensity.
+  - **Facing Direction** (`facingYaw`, `-35°` to `+35°` with **← Left / Center / Right →** presets): Rotates the avatar's resting 3/4 stance smoothly in place without sliding the head sideways off the shoulders.
+
+### Organic Avatars (3D Ellipsoid Projection)
+By default, organic avatars wrap facial features across a 3D ellipsoid using unified `Rx(pitch) * Ry(yaw)` rotation for natural curved eye-lines on diagonal head turns:
+- **`Hair_Crown_Group` vs. `Forelock_Group` / `Bangs`**: Name full-width cranium hair domes with `Crown` so they stay anchored near the head's mid-plane instead of pulling away from the temples; narrow front bangs (`Forelock` / `Bangs`) wrap forward across the forehead.
+- **`Hood_Back_*` / Rear Torso Layers**: Elements drawn behind `#Body` (or named `Hood_Back_*`, `Cape`, `Cloak`, `Wing`, `Backpack`) automatically counter-shift opposite to torso turns.
+- **Auto-Clipped Torso & Cheek Decals**: Unrigged interior decals inside `Body_Group` (spots, chest plates, stripes) are automatically clipped to `#Body`, and interior cheek warmth / blush layers are clipped to the base head shape so nothing spills outside silhouettes during turns.
+- **Organic Neck Socket & Outer Back Hair**: `Neck_Group` shears smoothly to track `Head_Group` relative to `Body_Group`, and `Hair_Back_Outer_Group` locks to the head transform with crown-pinned sway.
+
+### Mechanical & Robot Avatars (3D Box / Extruded-Prism Heads)
+Avatars detected as mechanical (e.g., title contains `Robot`/`Mech`/`CRT`, or layers like `Visor`, `Faceplate`, `Chassis`, `Neck_Pistons`, `Chest_Core`) automatically use a rigid **3D Box / Extruded-Prism** projection instead of spherical cheek warping:
+- **`Head_Side_Left_Group` & `Head_Side_Right_Group`**: Place optional hidden (`style="display: none;"`) side panels behind `Head_Base_Group` inside `Head_Group`:
+  - **Parallel 3D prism mode (default)**: Side panels extrude parallel to `Head_Base_Group` with matching scale and zero skew, avoiding corner overhang on chamfered or triangular heads.
+  - **Hinged box mode (opt-in)**: Add `data-hinge="vertical"` to a narrow side wall on a rectangular/CRT box head to unfold it pixel-for-pixel from the vertical front edge seam.
+  - If omitted, SVGTuber auto-synthesizes hidden dark side silhouettes cloned from `#Head`.
+- **Recessed Visor Clipping (`Head_Visor_Glass` / `Head_Visor_Screen`)**: Eyes, brows, and visor-mounted mouths inside the visor frame are automatically marked slightly recessed and dynamically clipped to the moving visor shape so features never slide over the bezel.
+- **Rigid Attachments**: Robot antennae (`Top_Accessory_*`) and beacons track the faceplate top plane, while mechanical `Neck_Group` / `Neck_Ring_*` stay rigid instead of distorting as organic necks or torso decals.
+
+### Explicit Mode Overrides
+Add metadata on the root `<svg>` or `Head_Group` label when you want to override auto-detection:
+- Force spherical wrap on a robot: `spherical: true` (or `organic_sphere`)
+- Force rigid planar / box mode on an organic avatar: `spherical: false` (or `flat_head`)
+
+---
+
 ## 🎭 Creating Custom Expressions
 
 SVGTuber automatically scans your avatar SVG for any layer using the `is[A-Z]*` naming convention in a `[Show]` or `[Hide]` directive. **No server configuration or code editing is required!**

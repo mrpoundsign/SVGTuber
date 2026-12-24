@@ -1613,17 +1613,27 @@
               <span id="val-depth-zoom" class="slider-val">0.25x</span>
             </div>
             <div class="slider-item" style="display: flex; align-items: center; justify-content: space-between; margin-top: 2px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,0.05);">
-              <label for="checkbox-perspective-skew" style="margin-bottom: 0;">3D Spherical Head Wrap</label>
+              <label for="checkbox-perspective-skew" style="margin-bottom: 0;">2.5D Head &amp; Body Depth</label>
               <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; margin-bottom: 0;">
                 <input type="checkbox" id="checkbox-perspective-skew" checked style="width: 16px; height: 16px; accent-color: var(--accent);">
-                <span style="font-size: 11px; color: var(--text-muted);">Organic Sphere (Auto-Flat Robots)</span>
+                <span style="font-size: 11px; color: var(--text-muted);">3D Sphere &amp; Robot Sides</span>
               </label>
               <span></span>
             </div>
             <div class="slider-item">
-              <label for="slider-perspective-amount">Sphere Curvature Amount</label>
+              <label for="slider-perspective-amount">2.5D Depth Amount</label>
               <input type="range" id="slider-perspective-amount" min="0.0" max="2.0" step="0.1" value="1.0">
               <span id="val-perspective-amount" class="slider-val">1.0x</span>
+            </div>
+            <div class="slider-item">
+              <label for="slider-facing-yaw">Facing Direction</label>
+              <input type="range" id="slider-facing-yaw" min="-35" max="35" step="1" value="0">
+              <span id="val-facing-yaw" class="slider-val">Center (0°)</span>
+            </div>
+            <div class="slider-item" style="display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: -2px;">
+              <button type="button" id="btn-facing-left" class="btn btn-secondary" style="font-size: 11px; padding: 2px 8px;">← Left</button>
+              <button type="button" id="btn-facing-center" class="btn btn-secondary" style="font-size: 11px; padding: 2px 8px;">Center</button>
+              <button type="button" id="btn-facing-right" class="btn btn-secondary" style="font-size: 11px; padding: 2px 8px;">Right →</button>
             </div>
           </div>
         </div>
