@@ -200,9 +200,16 @@ func GenerateStudioWidget(svgPath string, title string, outputPath string) (stri
 
         <div>
           <div class="flex justify-between text-xs text-slate-300">
-            <span>3D Sphere Wrap</span><span id="val-sphere" class="font-mono text-emerald-400">85%%</span>
+            <span>2.5D Depth</span><span id="val-sphere" class="font-mono text-emerald-400">85%%</span>
           </div>
           <input type="range" id="slider-sphere" min="0" max="1.5" value="0.85" step="0.05" class="slider-track w-full h-1 bg-slate-700 rounded-lg appearance-none cursor-pointer">
+        </div>
+
+        <div>
+          <div class="flex justify-between text-xs text-slate-300">
+            <span>Facing Direction</span><span id="val-facing" class="font-mono text-emerald-400">0&deg;</span>
+          </div>
+          <input type="range" id="slider-facing" min="-35" max="35" value="0" step="1" class="slider-track w-full h-1 bg-slate-700 rounded-lg appearance-none cursor-pointer">
         </div>
       </div>
 
@@ -286,6 +293,8 @@ func GenerateStudioWidget(svgPath string, title string, outputPath string) (stri
       targetYaw: 0,
       targetPitch: 0,
       targetRoll: 0,
+      facingYaw: 0,
+      targetFacingYaw: 0,
       hoveringStage: false,
       mouthOpen: 0,
       blinkL: 0,
@@ -378,58 +387,167 @@ func GenerateStudioWidget(svgPath string, title string, outputPath string) (stri
       return { isMechanical: false, forceSpherical: false };
     }
 
-    function compute25DPerspective(b, yawDeg, pitchDeg, amt) {
-      if (!amt || amt <= 0) return { sx: 1, sy: 1, skewX: 0, skewY: 0, extraTx: 0, extraTy: 0 };
-      const yawRad = (yawDeg * Math.PI) / 180;
-      const pitchRad = (pitchDeg * Math.PI) / 180;
-      const sinYaw = Math.sin(yawRad), cosYaw = Math.cos(yawRad);
-      const sinPitch = Math.sin(pitchRad), cosPitch = Math.cos(pitchRad);
+    function project3DEllipsoid(x0, y0, z0, dPhi, dTheta) {
+      const cosP = Math.cos(dPhi), sinP = Math.sin(dPhi);
+      const cosT = Math.cos(dTheta), sinT = Math.sin(dTheta);
+      const x1 = x0 * cosP + z0 * sinP;
+      const zY = -x0 * sinP + z0 * cosP;
+      const y1 = y0 * cosT + zY * sinT;
+      const z1 = -y0 * sinT + zY * cosT;
+      return { x1, y1, z1, zY };
+    }
 
+    function compute25DPerspective(b, yawDeg, pitchDeg, amt, bodyYawDeg, dirYawDeg, dirPitchDeg) {
+      if (!amt || amt <= 0) return { sx: 1, sy: 1, skewX: 0, skewY: 0, extraTx: 0, extraTy: 0 };
       let sx = 1, sy = 1, skewX = 0, skewY = 0, extraTx = 0, extraTy = 0;
       const side = Math.max(-1, Math.min(1, b._sideOffset || 0));
       const vert = Math.max(-1, Math.min(1, b._vertOffset || 0));
       const headRx = b._headRx && b._headRx > 20 ? b._headRx : 120;
       const headRy = b._headRy && b._headRy > 20 ? b._headRy : 145;
+      const bodyRx = b._bodyRx && b._bodyRx > 20 ? b._bodyRx : 210;
       const role = b._partRole || (b._isHeadRoot ? 'head_root' : 'other');
+      const isMech = Boolean(widgetAvatarGeom && widgetAvatarGeom.isMechanical && !widgetAvatarGeom.forceSpherical);
 
       const effYaw = softArcDeg(yawDeg, 38);
       const effPitch = softArcDeg(pitchDeg, 30);
-      const dPhi = Math.max(-0.62, Math.min(0.62, (effYaw * 0.72 * amt * Math.PI) / 180));
-      const dTheta = Math.max(-0.50, Math.min(0.50, (effPitch * 0.65 * amt * Math.PI) / 180));
+      const dirYaw = dirYawDeg !== undefined ? dirYawDeg : effYaw;
+      const dirPitch = dirPitchDeg !== undefined ? dirPitchDeg : effPitch;
+      const dPhi = (softArcDeg(effYaw * 0.78 * amt, 38) * Math.PI) / 180;
+      const dTheta = (softArcDeg(effPitch * 0.68 * amt, 30) * Math.PI) / 180;
       const sinDPhi = Math.sin(dPhi), cosDPhi = Math.cos(dPhi);
       const sinDTheta = Math.sin(dTheta), cosDTheta = Math.cos(dTheta);
       const blendAmt = Math.min(1, amt);
       const df = Math.max(0, b._distFactor || 0);
 
-      if (role === 'head_root') {
-        sx *= 1 - (1 - cosYaw) * 0.14 * amt;
-        sy *= 1 - (1 - cosPitch) * 0.10 * amt;
-        skewY += -sinYaw * sinPitch * 2.2 * amt;
-        extraTx += -sinYaw * headRx * 0.06 * amt;
+      const bodyYaw = bodyYawDeg !== undefined ? bodyYawDeg : yawDeg * 0.25;
+      const effBodyYaw = softArcDeg(bodyYaw, 34);
+      const bDPhi = (softArcDeg(effBodyYaw * 0.74 * amt, 34) * Math.PI) / 180;
+      const sinBDPhi = Math.sin(bDPhi), cosBDPhi = Math.cos(bDPhi);
+
+      if (role === 'body_root') {
+        sx *= Math.max(0.86, 1 - (1 - cosBDPhi) * 0.16);
+        sy *= Math.max(0.92, 1 - (1 - cosDTheta) * 0.06);
+      } else if (role === 'body_front') {
+        const targetTx = bodyRx * 0.13 * sinBDPhi;
+        if (b._followYaw && b._followYaw > 0) {
+          const alreadyFollowTx = dirYaw * (b._followYaw / 15);
+          const remTx = targetTx - alreadyFollowTx * blendAmt;
+          const minAddTx = bodyRx * 0.02 * sinBDPhi;
+          extraTx += targetTx >= 0 ? Math.max(Math.min(minAddTx, targetTx), remTx) : Math.min(Math.max(minAddTx, targetTx), remTx);
+        } else {
+          extraTx += targetTx;
+        }
+        sx *= Math.max(0.82, cosBDPhi);
+        skewY += -sinBDPhi * sinDTheta * 1.4;
+      } else if (role === 'body_back') {
+        extraTx += -sinBDPhi * bodyRx * 0.14;
+        sx *= Math.max(0.86, 1 - (1 - cosBDPhi) * 0.28);
+      } else if (role === 'body_detail') {
+        if (Math.abs(side) < 0.25) {
+          extraTx += bodyRx * 0.10 * sinBDPhi;
+          sx *= Math.max(0.82, cosBDPhi);
+        } else {
+          const phi0 = Math.asin(Math.max(-0.80, Math.min(0.80, side * 0.72)));
+          const phi1 = Math.max(-1.18, Math.min(1.18, phi0 + bDPhi));
+          extraTx += bodyRx * 0.22 * (Math.sin(phi1) - Math.sin(phi0));
+          const rawSx = Math.cos(phi1) / Math.max(0.38, Math.cos(phi0));
+          sx *= Math.max(0.66, Math.min(1.08, rawSx));
+        }
+        skewY += -sinBDPhi * sinDTheta * 1.2;
+      } else if (role === 'body_arm') {
+        if (side * sinBDPhi >= 0) sx *= Math.max(0.76, 1 - Math.abs(side * sinBDPhi) * 0.42);
+        else sx *= Math.min(1.06, 1 + Math.abs(side * sinBDPhi) * 0.16);
+        extraTx += sinBDPhi * bodyRx * 0.04;
+        skewY += -side * sinBDPhi * 1.6;
+      } else if (role === 'body_tail') {
+        extraTx += -sinBDPhi * bodyRx * 0.18;
+        sx *= Math.max(0.84, 1 - (1 - cosBDPhi) * 0.35);
+      } else if (isMech) {
+        const frontScaleX = Math.max(0.74, cosDPhi);
+        const frontScaleY = Math.max(0.86, cosDTheta);
+        const frontShiftX = headRx * 0.16 * sinDPhi;
+        const frontShiftY = headRy * 0.08 * sinDTheta;
+        if (role === 'head_root') {
+          // rigid
+        } else if (role === 'mech_head_base') {
+          sx *= frontScaleX; sy *= frontScaleY; extraTx += frontShiftX; extraTy += frontShiftY;
+        } else if (role === 'mech_head_side') {
+          if (side * sinDPhi < -0.004) {
+            if (b._mechSideMode === 'hinged') {
+              extraTx += frontShiftX - side * headRx * (1 - frontScaleX);
+              extraTy += frontShiftY;
+              sx *= Math.min(1.0, Math.abs(sinDPhi) * 1.45);
+              sy *= frontScaleY;
+              skewY += -side * sinDTheta * 3.5;
+            } else {
+              sx *= frontScaleX; sy *= frontScaleY;
+              extraTx += frontShiftX - headRx * 0.28 * sinDPhi;
+              extraTy += frontShiftY - headRy * 0.05 * sinDTheta;
+            }
+          }
+        } else if (role === 'mech_ear') {
+          const seamDx = frontShiftX - side * headRx * (1 - frontScaleX);
+          if (side * sinDPhi >= 0) {
+            extraTx += seamDx - side * Math.abs(sinDPhi) * headRx * 0.18;
+            sx *= Math.max(0.50, 1 - Math.abs(sinDPhi) * 1.35);
+          } else {
+            extraTx += seamDx + side * Math.abs(sinDPhi) * headRx * 0.10;
+            sx *= Math.min(1.12, 1 + Math.abs(sinDPhi) * 0.25);
+          }
+          extraTy += frontShiftY - sinDTheta * headRy * 0.16;
+          skewY += -side * sinDTheta * 3.0;
+        } else if (role === 'ear_or_horn') {
+          extraTx += frontShiftX; extraTy += frontShiftY;
+          sx *= Math.max(0.72, Math.min(1.12, 1 - side * sinDPhi * 0.22));
+        } else if (role === 'hair_front' || role === 'hair_crown') {
+          extraTx += frontShiftX; extraTy += frontShiftY;
+          sx *= frontScaleX; sy *= frontScaleY;
+        } else if (role === 'face_feature' || role === 'face_mouth') {
+          const depthMul = b._inVisor ? 0.85 : 1.0;
+          extraTx += frontShiftX * depthMul; extraTy += frontShiftY * depthMul;
+          sx *= frontScaleX; sy *= frontScaleY;
+        } else if (role === 'face_dist') {
+          const alreadyDistTx = dirYaw * df * 2.2, alreadyDistTy = dirPitch * df * 1.6;
+          const targetTx = b._inVisor ? frontShiftX * 0.88 : frontShiftX * 1.08;
+          const targetTy = b._inVisor ? frontShiftY * 0.88 : frontShiftY * 1.04;
+          extraTx += targetTx - alreadyDistTx * blendAmt;
+          extraTy += targetTy - alreadyDistTy * blendAmt;
+          sx *= frontScaleX; sy *= frontScaleY;
+        }
+      } else if (role === 'head_root') {
+        sx *= Math.max(0.86, 1 - (1 - cosDPhi) * 0.12);
+        sy *= Math.max(0.90, 1 - (1 - cosDTheta) * 0.08);
       } else if (role === 'outer_back_hair' || role === 'neck') {
         // Handled by exact cranial/cervical socket coupling in the 2-pass transform evaluator.
       } else if (role === 'ear') {
-        if (side * sinDPhi >= 0) {
-          extraTx += -side * Math.abs(sinDPhi) * headRx * 0.36;
-          sx *= Math.max(0.52, 1 - Math.abs(side * sinDPhi) * 1.45);
-        } else {
-          extraTx += sinDPhi * headRx * 0.08;
-          sx *= Math.min(1.16, 1 + Math.abs(side * sinDPhi) * 0.42);
-        }
-        extraTy += -sinDTheta * headRy * 0.28;
-        skewY += -side * sinPitch * 4.5 * amt;
+        const x0 = side * 0.92, y0 = vert * 0.30, z0 = -0.22;
+        const pr = project3DEllipsoid(x0, y0, z0, dPhi, dTheta);
+        const alreadyFollowTx = b._followYaw ? dirYaw * (b._followYaw / 15) : 0;
+        const alreadyFollowTy = b._followPitch ? dirPitch * (b._followPitch / 15) : 0;
+        extraTx += headRx * 0.92 * (pr.x1 - x0) - alreadyFollowTx * blendAmt;
+        extraTy += headRy * 0.85 * (pr.y1 - y0) - alreadyFollowTy * blendAmt;
+        if (side * sinDPhi >= 0) sx *= Math.max(0.52, 1 - Math.abs(side * sinDPhi) * 1.25);
+        else sx *= Math.min(1.16, 1 + Math.abs(side * sinDPhi) * 0.38);
+        skewY += -side * sinDTheta * 4.2;
       } else if (role === 'ear_or_horn') {
-        const asymK = side * sinYaw >= 0 ? 0.38 : 0.14;
-        sx *= Math.max(0.60, Math.min(1.16, 1 - side * sinYaw * asymK * amt - (1 - cosYaw) * 0.05 * amt));
-        skewY += -side * sinPitch * 4.5 * amt;
+        const asymK = side * sinDPhi >= 0 ? 0.38 : 0.14;
+        sx *= Math.max(0.60, Math.min(1.16, 1 - side * sinDPhi * asymK - (1 - cosDPhi) * 0.05));
+        skewY += -side * sinDTheta * 4.2;
       } else if (role === 'back_hair') {
-        const alreadyBackTx = effYaw * Math.min(0, b._distFactor || 0) * 2.2;
-        const alreadyBackTy = effPitch * Math.min(0, b._distFactor || 0) * 1.6;
+        const alreadyBackTx = dirYaw * Math.min(0, b._distFactor || 0) * 2.2;
+        const alreadyBackTy = dirPitch * Math.min(0, b._distFactor || 0) * 1.6;
         extraTx += -sinDPhi * headRx * 0.18 - alreadyBackTx * blendAmt;
         extraTy += -sinDTheta * headRy * 0.14 - alreadyBackTy * blendAmt;
         sx *= Math.max(0.88, 1 - (1 - cosDPhi) * 0.45);
+      } else if (role === 'hair_crown') {
+        const alreadyDistTx = dirYaw * df * 2.2, alreadyDistTy = dirPitch * df * 1.6;
+        const pr = project3DEllipsoid(0, -0.35, 0.16, dPhi, dTheta);
+        extraTx += headRx * 0.25 * pr.x1 - alreadyDistTx * blendAmt;
+        extraTy += headRy * 0.18 * (pr.y1 + 0.35) - alreadyDistTy * blendAmt;
+        sx *= Math.max(0.88, 1 - (1 - cosDPhi) * 0.22);
+        sy *= Math.max(0.90, 1 - (1 - cosDTheta) * 0.20);
       } else if (role === 'hair_front') {
-        const alreadyDistTx = effYaw * df * 2.2, alreadyDistTy = effPitch * df * 1.6;
+        const alreadyDistTx = dirYaw * df * 2.2, alreadyDistTy = dirPitch * df * 1.6;
         const targetTx = headRx * 0.44 * sinDPhi, minAddTx = headRx * 0.14 * sinDPhi;
         const remTx = targetTx - alreadyDistTx * blendAmt;
         extraTx += targetTx >= 0 ? Math.max(minAddTx, remTx) : Math.min(minAddTx, remTx);
@@ -438,62 +556,65 @@ func GenerateStudioWidget(svgPath string, title string, outputPath string) (stri
         extraTy += targetTy >= 0 ? Math.max(minAddTy, remTy) : Math.min(minAddTy, remTy);
         sx *= Math.max(0.82, 1 - (1 - cosDPhi) * 1.15);
         sy *= Math.max(0.86, 1 - (1 - cosDTheta) * 0.85);
-        skewY += -sinYaw * sinPitch * 1.8 * amt;
+        skewY += -sinDPhi * sinDTheta * 2.4;
       } else if (role === 'side_hair') {
-        const alreadyDistTx = effYaw * df * 2.2, alreadyDistTy = effPitch * df * 1.6;
+        const alreadyDistTx = dirYaw * df * 2.2, alreadyDistTy = dirPitch * df * 1.6;
         extraTx += headRx * (side * sinDPhi >= 0 ? 0.16 : 0.36) * sinDPhi - alreadyDistTx * blendAmt;
         extraTy += headRy * 0.24 * sinDTheta - alreadyDistTy * blendAmt;
         if (side * sinDPhi >= 0) sx *= Math.max(0.66, 1 - Math.abs(side * sinDPhi) * 1.05);
         else sx *= Math.min(1.10, 1 + Math.abs(side * sinDPhi) * 0.28);
-        skewY += -sinYaw * sinPitch * 1.6 * amt;
+        skewY += -sinDPhi * sinDTheta * 2.2;
       } else if (role === 'face_feature' || role === 'face_mouth') {
         if (b._bilateralWide) {
-          extraTx += headRx * 0.45 * sinDPhi;
-          extraTy += headRy * 0.38 * sinDTheta;
+          const pr = project3DEllipsoid(0, vert * 0.65, 1.0, dPhi, dTheta);
+          extraTx += headRx * 0.54 * pr.x1;
+          extraTy += headRy * 0.44 * (pr.y1 - vert * 0.65);
           sx *= Math.max(0.74, cosDPhi);
           sy *= Math.max(0.82, cosDTheta);
-          skewY += -sinYaw * sinPitch * 1.8 * amt;
+          skewY += -sinDPhi * sinDTheta * 2.4;
         } else {
-          const phi0 = Math.asin(Math.max(-0.82, Math.min(0.82, side * 0.80)));
-          const theta0 = Math.asin(Math.max(-0.78, Math.min(0.78, vert * 0.75)));
-          const phi1 = Math.max(-1.22, Math.min(1.22, phi0 + dPhi));
-          const theta1 = Math.max(-1.10, Math.min(1.10, theta0 + dTheta));
-          const rhoX = role === 'face_mouth' ? 0.56 : 0.50;
-          const rhoY = role === 'face_mouth' ? 0.44 : 0.42;
-          extraTx += headRx * rhoX * (Math.sin(phi1) - Math.sin(phi0));
-          extraTy += headRy * rhoY * (Math.sin(theta1) - Math.sin(theta0));
-          const rawSx = Math.cos(phi1) / Math.max(0.35, Math.cos(phi0));
+          const x0 = side * 0.78, y0 = vert * 0.72;
+          const baseZ = Math.sqrt(Math.max(0.16, 1 - x0 * x0 * (role === 'face_mouth' ? 0.8 : 0.85) - y0 * y0 * (role === 'face_mouth' ? 0.6 : 0.65)));
+          const z0 = role === 'face_mouth' ? Math.max(0.45, baseZ * 1.06) : baseZ;
+          const pr = project3DEllipsoid(x0, y0, z0, dPhi, dTheta);
+          const rhoX = role === 'face_mouth' ? 0.56 : 0.52;
+          const rhoY = role === 'face_mouth' ? 0.46 : 0.44;
+          extraTx += headRx * rhoX * (pr.x1 - x0);
+          extraTy += headRy * rhoY * (pr.y1 - y0);
+          const rawSx = pr.zY / Math.max(0.35, z0);
           if (role === 'face_mouth') {
-            sx *= Math.max(0.70, Math.min(1.06, rawSx - (1 - cosDPhi) * 0.85));
+            sx *= Math.max(0.70, Math.min(1.06, rawSx - (1 - cosDPhi) * 0.65));
           } else {
-            const dampedSx = rawSx < 1 ? 1 - (1 - rawSx) * 0.95 : 1 + (rawSx - 1) * 0.55;
+            const dampedSx = rawSx < 1 ? 1 - (1 - rawSx) * 0.90 : 1 + (rawSx - 1) * 0.45;
             sx *= Math.max(0.64, Math.min(1.10, dampedSx));
           }
-          const rawSy = Math.cos(theta1) / Math.max(0.35, Math.cos(theta0));
+          const rawSy = pr.z1 / Math.max(0.35, pr.zY);
           const dampedSy = rawSy < 1 ? 1 - (1 - rawSy) * 0.65 : 1 + (rawSy - 1) * 0.35;
           sy *= Math.max(0.78, Math.min(1.06, dampedSy));
-          skewY += -sinYaw * sinPitch * 2.2 * amt;
+          skewY += -sinDPhi * sinDTheta * 3.0;
         }
       } else if (role === 'face_dist') {
-        const alreadyDistTx = effYaw * df * 2.2, alreadyDistTy = effPitch * df * 1.6;
-        const targetTx = headRx * 0.60 * sinDPhi;
-        const minAddTx = sinYaw * (Math.max(0.08, df) * 8.0) * amt;
+        const alreadyDistTx = dirYaw * df * 2.2, alreadyDistTy = dirPitch * df * 1.6;
+        const x0 = side * 0.5, y0 = vert * 0.5;
+        const pr = project3DEllipsoid(x0, y0, 1.18, dPhi, dTheta);
+        const targetTx = headRx * 0.56 * (pr.x1 - x0);
+        const minAddTx = sinDPhi * (Math.max(0.08, df) * 8.0);
         const remTx = targetTx - alreadyDistTx * blendAmt;
         extraTx += targetTx >= 0 ? Math.max(minAddTx, remTx) : Math.min(minAddTx, remTx);
-        const targetTy = headRy * 0.48 * sinDTheta;
-        const minAddTy = sinPitch * (Math.max(0.08, df) * 10.0) * amt;
+        const targetTy = headRy * 0.46 * (pr.y1 - y0);
+        const minAddTy = sinDTheta * (Math.max(0.08, df) * 10.0);
         const remTy = targetTy - alreadyDistTy * blendAmt;
-        extraTy += (targetTy >= 0 ? Math.max(minAddTy, remTy) : Math.min(minAddTy, remTy)) - (1 - cosYaw) * 2.2 * amt;
+        extraTy += (targetTy >= 0 ? Math.max(minAddTy, remTy) : Math.min(minAddTy, remTy)) - (1 - cosDPhi) * 2.2;
         sx *= Math.max(0.78, Math.min(1.08, 1 - (1 - cosDPhi) * 1.35));
         sy *= Math.max(0.82, 1 - (1 - cosDTheta) * 1.10);
       } else if (role === 'snout_sub') {
         extraTx += -side * (1 - cosDPhi) * headRx * 0.08;
-        const asymK = side * sinYaw >= 0 ? 0.42 : 0.16;
-        sx *= Math.max(0.60, Math.min(1.14, 1 - side * sinYaw * asymK * amt - (1 - cosYaw) * 0.05 * amt));
+        const asymK = side * sinDPhi >= 0 ? 0.42 : 0.16;
+        sx *= Math.max(0.60, Math.min(1.14, 1 - side * sinDPhi * asymK - (1 - cosDPhi) * 0.05));
       } else {
-        const asymK = side * sinYaw >= 0 ? 0.28 : 0.14;
-        sx *= Math.max(0.64, Math.min(1.16, 1 - side * sinYaw * asymK * amt - (1 - cosYaw) * 0.08 * amt));
-        skewY += -sinYaw * sinPitch * 1.8 * amt;
+        const asymK = side * sinDPhi >= 0 ? 0.28 : 0.14;
+        sx *= Math.max(0.64, Math.min(1.16, 1 - side * sinDPhi * asymK - (1 - cosDPhi) * 0.08));
+        skewY += -sinDPhi * sinDTheta * 2.4;
       }
       return { sx, sy, skewX, skewY, extraTx, extraTy };
     }
@@ -684,6 +805,7 @@ func GenerateStudioWidget(svgPath string, title string, outputPath string) (stri
     const sPitch = document.getElementById('slider-pitch');
     const sRoll = document.getElementById('slider-roll');
     const sSphere = document.getElementById('slider-sphere');
+    const sFacing = document.getElementById('slider-facing');
     const sMouth = document.getElementById('slider-mouth');
     const sBlinkL = document.getElementById('slider-blink-l');
     const sBlinkR = document.getElementById('slider-blink-r');
@@ -693,7 +815,7 @@ func GenerateStudioWidget(svgPath string, title string, outputPath string) (stri
     const sFrown = document.getElementById('slider-frown');
 
     let prevYaw = 0, prevPitch = 0, prevRoll = 0;
-    let velYaw = 0, velPitch = 0, velRoll = 0;
+    let velYaw = 0, velPitch = 0, velRoll = 0, velFacing = 0;
     let smoothBlinkL = 0, velBlinkL = 0, smoothBlinkR = 0, velBlinkR = 0;
     let lastTime = performance.now();
     const svgEl = document.querySelector('#avatar-mount svg');
@@ -814,6 +936,77 @@ func GenerateStudioWidget(svgPath string, title string, outputPath string) (stri
             llab.startsWith('body ') || llab.startsWith('body[') || llab.startsWith('body_group'));
       }
 
+      let bodyCenterCx = headCenterCx, bodyHalfWidth = Math.max(120, headHalfWidth * 1.45);
+      let torsoEl = null;
+      const bodyBinding = bList.find(b => b._isBodyRoot);
+      const bodyNode = (bodyBinding && bodyBinding.el) || svg.querySelector('#Body_Group, #layer_body, #Body');
+      if (bodyNode && bodyNode !== svg) {
+        try {
+          torsoEl = bodyNode.querySelector('#Body, #body, #torso') || bodyNode;
+          const bb = torsoEl.getBBox();
+          if (bb && bb.width > 0) {
+            bodyCenterCx = bb.x + bb.width / 2;
+            bodyHalfWidth = Math.max(60, bb.width / 2);
+          }
+          if (bodyNode.children) {
+            Array.from(bodyNode.children).forEach(ch => {
+              if (!ch || ch === torsoEl || bList.some(ex => ex.el === ch || ex.el.contains(ch) || ch.contains(ex.el))) return;
+              const rawMeta = (ch.id || '') + ' ' + (ch.getAttribute('inkscape:label') || '') + ' ' + (ch.getAttribute('data-name') || '');
+              if (/\b(neck|arms?)\b/.test(tokenizeWidgetMeta(rawMeta.toLowerCase()))) return;
+              pushAuto(ch, rawMeta || 'body_detail');
+            });
+          }
+        } catch (e) {}
+      }
+
+      const isMech = mechInfo.isMechanical && !mechInfo.forceSpherical;
+      let visorEl = null, visorBBox = null;
+      if (isMech && headNode && headNode !== svg) {
+        if (skullBaseEl && skullBaseEl !== headNode) {
+          try {
+            visorEl = skullBaseEl.querySelector('[id*="Visor_Glass" i], [id*="Visor_Screen" i], [data-name*="Visor_Glass" i], [data-name*="Visor_Screen" i]');
+            if (visorEl && typeof visorEl.getBBox === 'function') {
+              const vb = visorEl.getBBox();
+              if (vb && vb.width > 0 && vb.height > 0) visorBBox = vb;
+            }
+          } catch (e) {}
+          if (!bList.some(ex => ex.el === skullBaseEl)) pushAuto(skullBaseEl, skullBaseEl.id || 'Head_Base_Group');
+        }
+        const exL = headNode.querySelector('[id*="Head_Side_Left" i], [data-name*="Head_Side_Left" i], [inkscape\\:label*="Head_Side_Left" i]');
+        const exR = headNode.querySelector('[id*="Head_Side_Right" i], [data-name*="Head_Side_Right" i], [inkscape\\:label*="Head_Side_Right" i]');
+        if (exL) pushAuto(exL, 'Head_Side_Left_Group');
+        if (exR) pushAuto(exR, 'Head_Side_Right_Group');
+        if ((!exL || !exR) && skullBaseEl && skullBaseEl !== headNode) {
+          const headShape = skullBaseEl.querySelector('#Head, #head, path, rect, polygon') || (skullBaseEl.tagName.toLowerCase() !== 'g' ? skullBaseEl : null);
+          const makeSide = (sid, sSign) => {
+            if (!headShape) return;
+            const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+            g.setAttribute('id', sid);
+            g.setAttribute('style', 'display: none;');
+            const cl = headShape.cloneNode(true);
+            cl.removeAttribute('id');
+            cl.setAttribute('fill', '#1e293b');
+            cl.setAttribute('stroke', '#0f172a');
+            cl.setAttribute('filter', 'none');
+            g.appendChild(cl);
+            const firstEar = headNode.querySelector('[id*="Ear_" i], [id*="ear_" i]');
+            headNode.insertBefore(g, firstEar || skullBaseEl);
+            const hb = skullBaseEl.getBBox();
+            pushAuto(g, sid);
+            const added = bList[bList.length - 1];
+            if (added && added.el === g) {
+              added._sideOffset = sSign;
+              added._partRole = 'mech_head_side';
+              added._mechSideMode = 'prism';
+              added._scaleCx = headCenterCx;
+              added._scaleCy = headCenterCy;
+              if (hb && hb.width > 0) added.bbox = { x: hb.x, y: hb.y, width: hb.width, height: hb.height };
+            }
+          };
+          try { if (!exL) makeSide('Head_Side_Left_Group', -1); if (!exR) makeSide('Head_Side_Right_Group', 1); } catch (e) {}
+        }
+      }
+
       const initLen = bList.length;
       for (let idx = 0; idx < initLen; idx++) {
         const b = bList[idx];
@@ -823,6 +1016,16 @@ func GenerateStudioWidget(svgPath string, title string, outputPath string) (stri
         b._mirrorSign = hc.mirrorSign;
         b._headRx = headHalfWidth;
         b._headRy = headHalfHeight;
+        b._bodyRx = bodyHalfWidth;
+        b._followYaw = undefined;
+        b._followPitch = undefined;
+        b.directives.forEach(d => {
+          if (d.type === 'follow') {
+            const fy = parseFloat(d.params.yaw || '0'), fp = parseFloat(d.params.pitch || '0');
+            if (!isNaN(fy)) b._followYaw = (b._followYaw || 0) + fy;
+            if (!isNaN(fp)) b._followPitch = (b._followPitch || 0) + fp;
+          }
+        });
         const distDir = b.directives.find(d => d.type === 'dist' || d.type === 'distance' || d.type === 'parallax');
         b._distFactor = distDir ? (parseFloat(distDir.params.factor || '0') || 0) : 0;
 
@@ -842,15 +1045,50 @@ func GenerateStudioWidget(svgPath string, title string, outputPath string) (stri
 
         if (!(headNode && headNode !== svg && headNode.contains(b.el))) {
           const extTok = tokenizeWidgetMeta(((b.id || '') + ' ' + (b.label || '')).toLowerCase());
+          if (b._isBodyRoot) {
+            b._partRole = 'body_root';
+            b._scaleCx = bodyCenterCx;
+            b._sideOffset = 0;
+            continue;
+          }
+          if (bodyNode && bodyNode !== svg && bodyNode.contains(b.el)) {
+            if (bList.some(pb => pb !== b && !pb._isBodyRoot && bodyNode.contains(pb.el) && pb.el.contains(b.el))) {
+              b._partRole = 'other';
+              continue;
+            }
+          }
+          const isBehindTorso = Boolean(bodyNode && bodyNode !== svg && torsoEl && torsoEl !== bodyNode && torsoEl !== b.el && bodyNode.contains(b.el) && typeof b.el.compareDocumentPosition === 'function' && (b.el.compareDocumentPosition(torsoEl) & 4) !== 0);
+          const hasSwayExt = b.directives.some(d => d.type === 'sway');
           if (/\b(back\s+hair|hair\s+back)\b/.test(extTok)) {
             b._partRole = 'outer_back_hair';
             b._isBackOfHead = true;
             b._scaleCx = headCenterCx;
             b._scaleCy = (b.bbox && b.bbox.height > 0) ? b.bbox.y : b.cy;
-          } else if ((!mechInfo.isMechanical || mechInfo.forceSpherical) && /\bneck\b/.test(extTok) && !/\b(ring|pistons?|collar|necklace|accessory|tie|scarf)\b/.test(extTok)) {
-            b._partRole = 'neck';
-            b._headSocketY = headTopY + headHeight * 0.85;
-            b._scaleCy = (b.bbox && b.bbox.height > 0) ? (b.bbox.y + b.bbox.height) : b.cy;
+          } else if (/\bneck\b/.test(extTok) && !/\b(collar|necklace|tie|scarf)\b/.test(extTok)) {
+            if (!isMech && !/\b(ring|pistons?|accessory)\b/.test(extTok)) {
+              b._partRole = 'neck';
+              b._headSocketY = headTopY + headHeight * 0.85;
+              b._scaleCy = (b.bbox && b.bbox.height > 0) ? (b.bbox.y + b.bbox.height) : b.cy;
+            } else {
+              b._partRole = 'other';
+            }
+          } else if (/\btail\b/.test(extTok)) {
+            b._partRole = 'body_tail';
+            b._sideOffset = Math.max(-1, Math.min(1, (localCx - bodyCenterCx) / bodyHalfWidth));
+          } else if (/\b(arms?|hands?|paws?|sleeves?|claws?)\b/.test(extTok)) {
+            b._partRole = 'body_arm';
+            b._sideOffset = Math.max(-1, Math.min(1, (localCx - bodyCenterCx) / bodyHalfWidth));
+            if (hasSwayExt) { b._scaleCx = b.cx; b._scaleCy = b.cy; }
+            else if (b.bbox && b.bbox.width > 0) { b._scaleCx = b._sideOffset < 0 ? b.bbox.x + b.bbox.width : b.bbox.x; b._scaleCy = b.bbox.y; }
+          } else if (/\b(hood\s+back|back\s+hood|cape|cloak|wing|wings|backpack)\b/.test(extTok) || (isBehindTorso && !/\b(collar|chest|pebble|prop|badge|tie|scarf|necklace|bell|core)\b/.test(extTok))) {
+            b._partRole = 'body_back';
+            b._sideOffset = Math.max(-1, Math.min(1, (localCx - bodyCenterCx) / bodyHalfWidth));
+          } else if (/\b(collar|chest|pebble|prop|badge|tie|scarf|necklace|bell|core)\b/.test(extTok)) {
+            b._partRole = 'body_front';
+            b._sideOffset = Math.max(-1, Math.min(1, (localCx - bodyCenterCx) / bodyHalfWidth));
+          } else if (bodyNode && bodyNode !== svg && bodyNode.contains(b.el)) {
+            b._partRole = 'body_detail';
+            b._sideOffset = Math.max(-1, Math.min(1, (localCx - bodyCenterCx) / bodyHalfWidth));
           } else {
             b._partRole = 'other';
           }
@@ -885,7 +1123,22 @@ func GenerateStudioWidget(svgPath string, title string, outputPath string) (stri
         const isMouth = /\b(mouth|lips?)\b/.test(tok);
         const isAmbient = /\b(sparkle|aura|halo)\b/.test(tok);
 
-        if (isBackHair) {
+        if (isMech && skullBaseEl && b.el === skullBaseEl) {
+          b._partRole = 'mech_head_base';
+          b._scaleCx = headCenterCx; b._scaleCy = headCenterCy; b._sideOffset = 0;
+        } else if (isMech && /\bhead\s+side\s+(left|right)\b/.test(tok)) {
+          const sideSign = /\bleft\b/.test(tok) ? -1 : 1;
+          b._partRole = 'mech_head_side'; b._sideOffset = sideSign;
+          if (b.el.getAttribute && b.el.getAttribute('data-hinge') === 'vertical') {
+            b._mechSideMode = 'hinged';
+            b._scaleCx = headCenterCx + sideSign * headHalfWidth;
+            b._scaleCy = headCenterCy;
+          } else {
+            b._mechSideMode = 'prism';
+            b._scaleCx = headCenterCx;
+            b._scaleCy = headCenterCy;
+          }
+        } else if (isBackHair) {
           b._partRole = 'back_hair';
           b._isBackOfHead = true;
           if (b._distFactor > 0) b._distFactor = -b._distFactor;
@@ -916,18 +1169,98 @@ func GenerateStudioWidget(svgPath string, title string, outputPath string) (stri
             } catch (e) {}
           });
         } else if (isFrontHair || (isHairLike && !isSideHair && !isCrownHorn && Math.abs(b._sideOffset || 0) < 0.38)) {
-          b._partRole = 'hair_front';
+          const isWideHairDome = Boolean(b.bbox && b.bbox.width > headHalfWidth * 1.65 && Math.abs(b._sideOffset || 0) < 0.25);
+          const isBangName = /\b(forelock|bangs?)\b/.test(tok);
+          if (/\bcrown\b/.test(tok) || (!isBangName && isWideHairDome)) {
+            b._partRole = 'hair_crown'; b._scaleCx = headCenterCx;
+          } else {
+            b._partRole = 'hair_front';
+          }
         } else if (isSideHair) b._partRole = 'side_hair';
-        else if (isEar) b._partRole = 'ear';
+        else if (isEar) b._partRole = isMech ? 'mech_ear' : 'ear';
         else if (hasSway || isCrownHorn) b._partRole = 'ear_or_horn';
         else if (isMouth) b._partRole = 'face_mouth';
         else b._partRole = 'face_feature';
+
+        if (isMech && visorBBox && (b._partRole === 'face_feature' || b._partRole === 'face_mouth' || b._partRole === 'face_dist')) {
+          if (hc.headSpaceCx >= visorBBox.x - 8 && hc.headSpaceCx <= visorBBox.x + visorBBox.width + 8 &&
+              hc.headSpaceCy >= visorBBox.y - 8 && hc.headSpaceCy <= visorBBox.y + visorBBox.height + 8) {
+            b._inVisor = true;
+          }
+        }
       }
+
+      // Dynamic clip wrappers for body decals, organic cheek blush, and robot visor elements.
+      try {
+        const svgNs = 'http://www.w3.org/2000/svg';
+        const ensureDefs = () => {
+          let defs = svg.querySelector('defs');
+          if (!defs) { defs = document.createElementNS(svgNs, 'defs'); svg.insertBefore(defs, svg.firstChild); }
+          return defs;
+        };
+        const collectClipT = (shape, stopAt) => {
+          const parts = [];
+          let cur = shape;
+          while (cur) {
+            const t = (cur.getAttribute && cur.getAttribute('transform') || '').trim();
+            if (t) parts.unshift(t);
+            if (cur === stopAt) break;
+            cur = cur.parentElement || cur.parentNode;
+          }
+          return parts.join(' ');
+        };
+        const mkClip = (cid, src, shapeId) => {
+          const defs = ensureDefs();
+          if (!defs) return false;
+          defs.querySelector('#' + cid)?.remove();
+          const isGroup = src.tagName && src.tagName.toLowerCase() === 'g';
+          const shapes = isGroup
+            ? (typeof src.querySelectorAll === 'function' ? Array.from(src.querySelectorAll('path, rect, circle, ellipse, polygon, polyline')) : [])
+            : [src];
+          if (shapes.length === 0) return false;
+          const cp = document.createElementNS(svgNs, 'clipPath');
+          cp.setAttribute('id', cid); cp.setAttribute('clipPathUnits', 'userSpaceOnUse');
+          shapes.forEach((shape, idx) => {
+            const cl = shape.cloneNode(true);
+            cl.removeAttribute('id'); cl.removeAttribute('filter'); cl.removeAttribute('style'); cl.removeAttribute('opacity'); cl.removeAttribute('class');
+            const ct = collectClipT(shape, src);
+            if (ct) cl.setAttribute('transform', ct); else cl.removeAttribute('transform');
+            if (shapeId) {
+              cl.setAttribute('class', 'svgtuber-w-visor-clip-shape');
+              if (idx === 0) cl.setAttribute('id', shapeId);
+              if (cl.dataset) cl.dataset.baseTransform = ct;
+            }
+            cp.appendChild(cl);
+          });
+          defs.appendChild(cp);
+          return true;
+        };
+        const wrapEl = (el, cid, cls) => {
+          const p = el.parentNode;
+          if (!p || p.classList?.contains(cls)) return;
+          const w = document.createElementNS(svgNs, 'g');
+          w.setAttribute('class', cls); w.setAttribute('clip-path', 'url(#' + cid + ')');
+          p.insertBefore(w, el); w.appendChild(el);
+        };
+        if (torsoEl && bodyNode && torsoEl !== bodyNode) {
+          const dt = bList.filter(c => c._partRole === 'body_detail' && c.directives.length === 0 && c.el !== torsoEl && bodyNode.contains(c.el));
+          if (dt.length > 0 && mkClip('svgtuber_w_body_clip', torsoEl)) { dt.forEach(c => wrapEl(c.el, 'svgtuber_w_body_clip', 'svgtuber-w-body-clip')); }
+        }
+        if (!isMech && skullBaseEl) {
+          const hs = skullBaseEl.querySelector('#Head, #head, #ellipse7, path, ellipse') || (skullBaseEl.tagName.toLowerCase() !== 'g' ? skullBaseEl : null);
+          const ct = bList.filter(c => c._partRole === 'face_feature' && /\b(cheek\s+warmth|blush)\b/.test(tokenizeWidgetMeta(((c.id || '') + ' ' + (c.label || '')).toLowerCase())));
+          if (hs && ct.length > 0 && mkClip('svgtuber_w_head_clip', hs)) { ct.forEach(c => wrapEl(c.el, 'svgtuber_w_head_clip', 'svgtuber-w-head-clip')); }
+        }
+        if (isMech && visorEl) {
+          const vt = bList.filter(c => c._inVisor);
+          if (vt.length > 0 && mkClip('svgtuber_w_visor_clip', visorEl, 'svgtuber_w_visor_clip_shape')) { vt.forEach(c => wrapEl(c.el, 'svgtuber_w_visor_clip', 'svgtuber-w-visor-clip')); }
+        }
+      } catch (e) {}
       return mechInfo;
     }
 
     const widgetAvatarGeom = classifyWidgetBindings25D(svgEl, bindings);
-    const defaultSphereWrap = (!widgetAvatarGeom.isMechanical || widgetAvatarGeom.forceSpherical) ? 0.85 : 0;
+    const defaultSphereWrap = 0.85;
     state.sphereWrap = defaultSphereWrap;
     if (sSphere) {
       sSphere.value = String(defaultSphereWrap);
@@ -1139,12 +1472,24 @@ func GenerateStudioWidget(svgPath string, title string, outputPath string) (stri
         state.audioVolume = state.mouthOpen * 0.5;
       }
 
-      const deltaYaw = state.yaw - prevYaw;
+      const sfStep = stepCritDamped(state.facingYaw, velFacing, state.targetFacingYaw, 18, dt);
+      state.facingYaw = sfStep.pos; velFacing = sfStep.vel;
+
+      const deltaYaw = (state.yaw + state.facingYaw * 0.35) - prevYaw;
       const deltaPitch = state.pitch - prevPitch;
       const deltaRoll = state.roll - prevRoll;
-      prevYaw = state.yaw;
+      prevYaw = state.yaw + state.facingYaw * 0.35;
       prevPitch = state.pitch;
       prevRoll = state.roll;
+
+      const sphereAmt = state.sphereWrap !== undefined ? state.sphereWrap : defaultSphereWrap;
+      const effFacing = sphereAmt > 0 ? state.facingYaw : 0;
+      const perspYaw = sphereAmt > 0 ? (softArcDeg(effFacing, 35) + softArcDeg(state.yaw, 34)) : state.yaw;
+      const followYaw = state.yaw + effFacing * 0.22;
+      const bodyYaw = effFacing * 0.78 + state.yaw * 0.22;
+      const dPhiVis = (softArcDeg(softArcDeg(perspYaw, 38) * 0.78 * sphereAmt, 38) * Math.PI) / 180;
+      const sinDPhiVis = Math.sin(dPhiVis);
+      const visorClipShapes = svgEl ? svgEl.querySelectorAll('#svgtuber_w_visor_clip_shape, .svgtuber-w-visor-clip-shape') : [];
 
       const blStep = stepCritDamped(smoothBlinkL, velBlinkL, state.blinkL, 42, dt);
       const brStep = stepCritDamped(smoothBlinkR, velBlinkR, state.blinkR, 42, dt);
@@ -1188,9 +1533,8 @@ func GenerateStudioWidget(svgPath string, title string, outputPath string) (stri
       };
 
       const stepRatio = dt * 60;
-      const arcYaw = softArcDeg(state.yaw, 38);
+      const arcYaw = softArcDeg(followYaw, 38);
       const arcPitch = softArcDeg(state.pitch, 30);
-      const sphereAmt = state.sphereWrap !== undefined ? state.sphereWrap : defaultSphereWrap;
 
       const headRootBinding = bindings.find(cand => cand._isHeadRoot) || null;
       const bodyRootBinding = bindings.find(cand => cand._isBodyRoot || (!cand._isHeadRoot && /^(layer_body|body|body_group|torso)$/i.test((cand.id || '').trim()))) || null;
@@ -1217,7 +1561,7 @@ func GenerateStudioWidget(svgPath string, title string, outputPath string) (stri
           rot += state.roll * 0.14;
         }
 
-        const autoPersp = compute25DPerspective(b, state.yaw, state.pitch, sphereAmt);
+        const autoPersp = compute25DPerspective(b, perspYaw, state.pitch, sphereAmt, bodyYaw, arcYaw, arcPitch);
 
         for (let j = 0; j < b.directives.length; j++) {
           const d = b.directives[j];
@@ -1423,8 +1767,8 @@ func GenerateStudioWidget(svgPath string, title string, outputPath string) (stri
           scaleCx = headRootBinding._scaleCx !== undefined ? headRootBinding._scaleCx : headRootBinding.cx;
           scaleCy = headRootBinding._scaleCy !== undefined ? headRootBinding._scaleCy : headRootBinding.cy;
           if (sphereAmt > 0) {
-            const dPhi = Math.max(-0.62, Math.min(0.62, (arcYaw * 0.72 * sphereAmt * Math.PI) / 180));
-            const dTheta = Math.max(-0.50, Math.min(0.50, (arcPitch * 0.65 * sphereAmt * Math.PI) / 180));
+            const dPhi = (softArcDeg(softArcDeg(perspYaw, 38) * 0.78 * sphereAmt, 38) * Math.PI) / 180;
+            const dTheta = (softArcDeg(softArcDeg(state.pitch, 30) * 0.68 * sphereAmt, 30) * Math.PI) / 180;
             tx += -Math.sin(dPhi) * (b._headRx || 120) * 0.12;
             ty += -Math.sin(dTheta) * (b._headRy || 145) * 0.10;
             sx *= 1 - (1 - Math.cos(dPhi)) * 0.14;
@@ -1457,7 +1801,9 @@ func GenerateStudioWidget(svgPath string, title string, outputPath string) (stri
         b._currentSy = sy;
         b._currentSkewY = skewY;
 
-        if (hasFade) {
+        if (b._partRole === 'mech_head_side') {
+          el.style.display = (sphereAmt > 0 && (b._sideOffset || 0) * sinDPhiVis < -0.004) ? 'inline' : 'none';
+        } else if (hasFade) {
           el.style.opacity = b.opacity.toFixed(3);
           el.style.display = (isVisible && b.opacity > 0.01) ? 'inline' : 'none';
         } else {
@@ -1494,13 +1840,26 @@ func GenerateStudioWidget(svgPath string, title string, outputPath string) (stri
           animParts.push('translate(0.00, ' + crownTopY.toFixed(2) + ') skewX(' + (tipSwaySkewX * mSign).toFixed(2) + ') translate(0.00, ' + (-crownTopY).toFixed(2) + ')');
         }
 
+        const syncVisorClip = (shapeT) => {
+          if (!visorClipShapes || visorClipShapes.length === 0 || b._partRole !== 'mech_head_base') return;
+          visorClipShapes.forEach(clipShape => {
+            const bt = (clipShape.dataset?.baseTransform || '').trim();
+            const comb = (shapeT && bt) ? (shapeT + ' ' + bt) : (shapeT || bt);
+            if (comb) clipShape.setAttribute('transform', comb);
+            else clipShape.removeAttribute('transform');
+          });
+        };
         if (animParts.length > 0) {
           const animStr = animParts.join(' ');
-          el.setAttribute('transform', b.baseTransform ? (b.baseTransform + ' ' + animStr) : animStr);
+          const finalT = b.baseTransform ? (b.baseTransform + ' ' + animStr) : animStr;
+          el.setAttribute('transform', finalT);
+          syncVisorClip(finalT);
         } else if (b.baseTransform) {
           el.setAttribute('transform', b.baseTransform);
+          syncVisorClip(b.baseTransform);
         } else {
           el.removeAttribute('transform');
+          syncVisorClip('');
         }
       }
       }
@@ -1534,6 +1893,12 @@ func GenerateStudioWidget(svgPath string, title string, outputPath string) (stri
       sSphere.addEventListener('input', e => {
         state.sphereWrap = parseFloat(e.target.value);
         document.getElementById('val-sphere').innerText = Math.round(state.sphereWrap * 100) + '%%';
+      });
+    }
+    if (sFacing) {
+      sFacing.addEventListener('input', e => {
+        state.targetFacingYaw = parseFloat(e.target.value);
+        document.getElementById('val-facing').innerText = Math.round(state.targetFacingYaw) + '\u00B0';
       });
     }
     sMouth.addEventListener('input', e => {
@@ -1592,9 +1957,11 @@ func GenerateStudioWidget(svgPath string, title string, outputPath string) (stri
 
       state.yaw = state.pitch = state.roll = 0;
       state.targetYaw = state.targetPitch = state.targetRoll = 0;
+      state.facingYaw = state.targetFacingYaw = 0; velFacing = 0;
       state.sphereWrap = defaultSphereWrap;
       state.mouthOpen = state.blinkL = state.blinkR = state.browL = state.browR = state.smile = state.frown = state.audioVolume = 0;
       sYaw.value = sPitch.value = sRoll.value = sMouth.value = sBlinkL.value = sBlinkR.value = sBrowL.value = sBrowR.value = sSmile.value = sFrown.value = 0;
+      if (sFacing) { sFacing.value = 0; document.getElementById('val-facing').innerText = '0\u00B0'; }
       if (sSphere) {
         sSphere.value = String(defaultSphereWrap);
         document.getElementById('val-sphere').innerText = Math.round(defaultSphereWrap * 100) + '%%';

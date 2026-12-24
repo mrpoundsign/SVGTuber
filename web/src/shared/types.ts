@@ -55,6 +55,7 @@ export interface ParamFrame {
   depthZoomAmount?: number;
   perspectiveSkewEnabled?: boolean;
   perspectiveSkewAmount?: number;
+  facingYaw?: number;
   isSpeaking?: boolean;
   isShouting?: boolean;
   isLaughing?: boolean;
@@ -201,5 +202,6 @@ export interface TrackingSettings {
   depthZoomAmount?: number;
   perspectiveSkewEnabled?: boolean;
   perspectiveSkewAmount?: number;
+  facingYaw?: number;
   calibration?: CalibrationProfile;
 }

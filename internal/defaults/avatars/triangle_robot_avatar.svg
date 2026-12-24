@@ -81,6 +81,14 @@
       <path id="Top_Accessory_Right_Tip" d="M550 78 C550 71.373 555.373 66 562 66 C568.627 66 574 71.373 574 78 C574 84.627 568.627 90 562 90 C555.373 90 550 84.627 550 78 Z" fill="#f97316" stroke="#0f172a" stroke-width="3.5" stroke-miterlimit="10"/>
       <path id="Top_Accessory_Right_Glow" d="M557 78 C557 75.239 559.239 73 562 73 C564.761 73 567 75.239 567 78 C567 80.761 564.761 83 562 83 C559.239 83 557 80.761 557 78 Z" fill="#fde047"/>
       </g>
+      <g id="Head_Side_Left_Group" data-name="Head_Side_Left_Group" inkscape:label="Head_Side_Left_Group" style="display: none;">
+      <path id="Head_Side_Left" d="M190 165 L268 165 L256 184 L440 462 L380 462 L178 184 Z" fill="#1e293b" stroke="#0f172a" stroke-width="5" stroke-linejoin="round"/>
+      <path id="Head_Side_Left_Stripe" d="M184 186 L204 186 L386 446 L368 446 Z" fill="#f97316" opacity="0.85"/>
+      </g>
+      <g id="Head_Side_Right_Group" data-name="Head_Side_Right_Group" inkscape:label="Head_Side_Right_Group" style="display: none;">
+      <path id="Head_Side_Right" d="M610 165 L532 165 L544 184 L360 462 L420 462 L622 184 Z" fill="#1e293b" stroke="#0f172a" stroke-width="5" stroke-linejoin="round"/>
+      <path id="Head_Side_Right_Stripe" d="M616 186 L596 186 L414 446 L432 446 Z" fill="#f97316" opacity="0.85"/>
+      </g>
       <g id="Ear_Left_Group" data-name="Ear_Left_Group [Sway {pivot: right; range: 3.5; stiffness: 0.35; damping: 0.88}]" inkscape:label="Ear_Left_Group [Sway {pivot: right; range: 3.5; stiffness: 0.35; damping: 0.88}]">
       <path id="Ear_Left_Pod" d="M235 235 L172 215 L185 285 L275 305 Z" fill="#334155" stroke="#0f172a" stroke-width="4.5" stroke-linejoin="round"/>
       <path id="Ear_Left_Inner" d="M228 246 L186 232 L195 276 L258 292 Z" fill="#f97316" stroke="#0f172a" stroke-width="2.5" stroke-linejoin="round"/>

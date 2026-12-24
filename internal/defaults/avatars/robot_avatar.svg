@@ -109,6 +109,16 @@
       <path id="Top_Accessory_Right_Rod" d="M512 152 L526 94 L534 94 L520 152 Z" fill="#cbd5e1" stroke="#0f172a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
       <path id="Top_Accessory_Right_Tip" d="M518 88 C518 81.4 523.4 76 530 76 C536.6 76 542 81.4 542 88 C542 94.6 536.6 100 530 100 C523.4 100 518 94.6 518 88 Z" fill="#f59e0b" stroke="#0f172a" stroke-width="2.2" stroke-miterlimit="10"/>
       </g>
+      <g id="Head_Side_Left_Group" data-name="Head_Side_Left_Group" inkscape:label="Head_Side_Left_Group" style="display: none;">
+      <path id="Head_Side_Left" d="M236 174 L310 174 L310 440 L236 440 L204 408 L204 206 Z" fill="#334155" stroke="#0f172a" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <path id="Head_Side_Left_Panel" d="M210 218 L256 218 L256 396 L210 396 Z" fill="#1e293b" stroke="#0f172a" stroke-width="2" stroke-linejoin="round"/>
+      <path id="Head_Side_Left_Vents" d="M214 250 L248 250 M214 268 L248 268 M214 286 L248 286 M214 340 L248 340 M214 358 L248 358" fill="none" stroke="#475569" stroke-width="4" stroke-linecap="round"/>
+      </g>
+      <g id="Head_Side_Right_Group" data-name="Head_Side_Right_Group" inkscape:label="Head_Side_Right_Group" style="display: none;">
+      <path id="Head_Side_Right" d="M564 174 L490 174 L490 440 L564 440 L596 408 L596 206 Z" fill="#334155" stroke="#0f172a" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <path id="Head_Side_Right_Panel" d="M590 218 L544 218 L544 396 L590 396 Z" fill="#1e293b" stroke="#0f172a" stroke-width="2" stroke-linejoin="round"/>
+      <path id="Head_Side_Right_Vents" d="M586 250 L552 250 M586 268 L552 268 M586 286 L552 286 M586 340 L552 340 M586 358 L552 358" fill="none" stroke="#475569" stroke-width="4" stroke-linecap="round"/>
+      </g>
       <g id="Ear_Left_Group" data-name="Ear_Left_Group [Sway {pivot: right; range: 3.5; stiffness: 0.35; damping: 0.88}]" inkscape:label="Ear_Left_Group [Sway {pivot: right; range: 3.5; stiffness: 0.35; damping: 0.88}]">
       <path id="Ear_Left_Mount" d="M188 276 L210 276 L210 338 L188 338 Z" fill="#1e293b" stroke="#0f172a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
       <path id="Ear_Left_Pod" d="M148 250 L188 258 L188 356 L148 364 L136 348 L136 266 Z" fill="#475569" stroke="#0f172a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>

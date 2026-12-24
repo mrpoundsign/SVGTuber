@@ -185,6 +185,7 @@ const POSE_NUMERIC_KEYS = [
   "headX",
   "headY",
   "headZ",
+  "facingYaw",
 ] as const;
 
 const SMOOTH_EXPR_NUMERIC_KEYS = [

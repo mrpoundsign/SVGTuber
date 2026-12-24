@@ -558,5 +558,8 @@ func TestGenerateStudioWidgetSphericalWrap(t *testing.T) {
 		if !strings.Contains(html, "classifyWidgetBindings25D") || !strings.Contains(html, "slider-sphere") {
 			t.Errorf("generated widget %s missing 3D spherical head wrap runtime", key)
 		}
+		if !strings.Contains(html, "slider-facing") || !strings.Contains(html, "project3DEllipsoid") || !strings.Contains(html, "mech_head_side") {
+			t.Errorf("generated widget %s missing Tier 1/2 2.5D parity (facing slider, 3D ellipsoid, robot sides)", key)
+		}
 	}
 }
